@@ -430,6 +430,67 @@ bool shrinkAudioDriver() {
          i2s_set_pin(I2S_NUM_1, &pins) == ESP_OK;
 }
 
+#ifdef PROBE_INPUTS
+// Diagnostic, built only with -DPROBE_INPUTS: is the LINE/MIC jack stereo?
+// With a test signal playing into it (440 Hz on the left, 880 Hz on the
+// right), tries each way of connecting the codec's inputs and logs how much
+// of each tone turns up on each recorded channel.
+float toneLevel(const int16_t* samples, size_t frames, int channel, float hz) {
+  // Goertzel: the strength of one frequency.
+  float k = 2.0f * cosf(2.0f * PI * hz / kSampleRate), a = 0, b = 0;
+  for (size_t i = 0; i < frames; ++i) {
+    float now = samples[2 * i + channel] + k * a - b;
+    b = a;
+    a = now;
+  }
+  float power = a * a + b * b - k * a * b;
+  float peak = 2.0f * sqrtf(power > 0 ? power : 0) / frames;
+  return peak > 1 ? 20.0f * log10f(peak / 32768.0f) : -99.0f;
+}
+
+void probeInputs() {
+  static int16_t audio[4096 * 2];  // 93 ms of stereo
+  struct Choice { const char* name; uint8_t select; };
+  const Choice choices[] = {{"L1 R1", 0x00}, {"L2 R2", 0x50}, {"L1 R2", 0x10}, {"L2 R1", 0x40}};
+  for (int round = 0; round < 2; ++round) {
+    for (const Choice& choice : choices) {
+      M5.In_I2C.writeRegister8(kCodecAddress, ES8388_ADCCONTROL2, choice.select, kI2cHz);
+      M5.In_I2C.writeRegister8(kCodecAddress, ES8388_ADCCONTROL3, 0x00, kI2cHz);
+      delay(300);
+      size_t got = 0;
+      for (int i = 0; i < 12; ++i) i2s_read(I2S_NUM_1, audio, sizeof(audio), &got, 500);  // settle, then keep the last
+      size_t frames = got / 4;
+      for (int channel = 0; channel < 2; ++channel) {
+        double sum = 0, squares = 0;
+        int top = 0;
+        for (size_t i = 0; i < frames; ++i) sum += audio[2 * i + channel];
+        double mean = sum / frames;
+        for (size_t i = 0; i < frames; ++i) {
+          double v = audio[2 * i + channel] - mean;
+          squares += v * v;
+          if (fabs(v) > top) top = (int)fabs(v);
+        }
+        Serial.printf("PROBE %s: %s channel overall rms %.0f dB, peak %.0f dB, offset %d\n", choice.name,
+                      channel ? "right" : "left", 10 * log10(squares / frames / (32768.0 * 32768.0) + 1e-12),
+                      20 * log10(top / 32768.0 + 1e-6), (int)mean);
+      }
+      // Test tones that fit the 4096-frame window exactly: three on the
+      // source's left (108, 1001, 5006 Hz) and two on its right (301, 3004 Hz).
+      const float bin = kSampleRate / 4096.0f;
+      const int tones[] = {10, 93, 465, 28, 279};
+      for (int channel = 0; channel < 2; ++channel) {
+        Serial.printf("PROBE %s: buffer channel %d:", choice.name, channel);
+        for (int tone : tones) {
+          Serial.printf("  %.0f Hz %.0f dB", tone * bin, toneLevel(audio, frames, channel, tone * bin));
+        }
+        Serial.println();
+      }
+    }
+  }
+  M5.In_I2C.writeRegister8(kCodecAddress, ES8388_ADCCONTROL2, 0x00, kI2cHz);
+}
+#endif
+
 void applyGain() {
   // The enum counts in 3 dB steps.
   module.setMicGain((es_mic_gain_t)(gainStep * 2));
@@ -571,9 +632,12 @@ void setup() {
   // Sets up I2S on the core's standard audio pins, and the codec, at 44.1 kHz.
   if (!module.begin(M5.In_I2C)) halt("Module Audio setup failed");
 
-  // Input: the LINE/MIC jack, not the headset microphone.
+  // Input: the LINE/MIC jack. Both of the module's "microphone" settings stay
+  // off: per its schematic they do not switch the signal, only a power feed
+  // for microphones (a 3.3 k pull-up to the supply), which has no business on
+  // a line source's output.
   module.setHPMICStatus(AUDIO_MIC_CLOSE);
-  module.setMICStatus(AUDIO_MIC_OPEN);
+  module.setMICStatus(AUDIO_MIC_CLOSE);
   module.setMicInputLine(ADC_INPUT_LINPUT1_RINPUT1);
   // The library turns on the codec's automatic level control with settings
   // meant for speech. Off: it would pump music and lift the noise in quiet
@@ -589,6 +653,9 @@ void setup() {
   module.setSpeakerOutput(DAC_OUTPUT_OUT1);
   module.setSpeakerVolume(82);
   if (!shrinkAudioDriver()) halt("Audio driver setup failed");
+#ifdef PROBE_INPUTS
+  probeInputs();
+#endif
   if (mountCard()) loadNextIndex();
   Serial.printf("ready: buffer %u KB (%s), holding back %u ms, card %s\n", (unsigned)(ringSize / 1024),
                 psramFound() ? "PSRAM" : "no PSRAM",

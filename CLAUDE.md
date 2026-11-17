@@ -14,8 +14,9 @@ The screen and three buttons replace the Pi version's panel, wiring and case.
 - Module Audio (M144): ES8388 codec (I2C 0x10) and its own controller (0x33).
   I2S on the classic cores: WS GPIO12, BCK GPIO13, data out GPIO15, MCLK GPIO0,
   data in GPIO34 (from the library's `begin` and the Fire's M-Bus table).
-- The module's LINE/MIC jack is mono according to M5Stack's page
-  (docs.m5stack.com/en/module/Module-Audio). Not yet confirmed on the device.
+- The module's LINE/MIC jack is stereo, although M5Stack's page
+  (docs.m5stack.com/en/module/Module-Audio) calls it mono. Measured 17 Nov
+  2026, see "Stereo" below.
 - SD card on the display's SPI bus, chip select GPIO4.
 
 ### Fire pin clashes, not yet tested
@@ -46,10 +47,9 @@ automatic level control is switched off.
 
 Found on the Basic, 17 Nov 2026:
 
-- The LINE/MIC jack arrives on the codec's input 1, left channel only (mono).
-  The right channel of input 1 carries a weaker signal that is not a plain copy
-  of the left (the ratio between them changes); where it comes from is unknown.
-  Record the left channel only.
+- The LINE/MIC jack arrives on the codec's input 1. First taken for mono on
+  the left channel with noise on the right; it is in fact stereo (see
+  "Stereo" below).
 - The codec's analogue monitoring path gives no sound, either straight from
   the input pin or after the input amplifier, although the codec reports the
   mixer bits as set (27 and 2A = D0). Cause unknown. Monitoring is done in
@@ -182,6 +182,50 @@ Next, in order: a proper screen. On the Fire, repeat the upload test alone
 and during a take. Since the audio driver's buffers were shrunk, a take on
 the Basic recorded with no dropped frames and a longest capture gap of 5 ms;
 nobody has yet listened to one.
+
+Stereo (measured 17 Nov 2026 on the Basic; Jens wants stereo at some point):
+with 440 Hz on the left and 880 Hz on the right played from the Mac into the
+LINE/MIC jack, the codec's input 1 (ADC control 2 = 0x00) records the source's
+right channel on its left channel at -17 dB and the source's left channel on
+its right channel at -29 dB, with more than 50 dB between them. So both
+channels arrive, swapped, and the source's left is 12 dB quieter. Input 2
+carries nothing. The earlier notes that the input is mono and the right
+channel "noise" were wrong: that was the source's left channel. Not yet known:
+how noisy the quieter channel is once its gain is made up (the codec can set
+the gain of each channel separately, ADC control 1), measured without the Mac
+attached (USB plus the headphone cable makes a ground loop). The firmware
+still records mono, the codec's left channel, which is the source's right.
+Stereo doubles the data: too much for the Basic's 16 KB buffer, fine with
+PSRAM. The measuring code is `probeInputs()` in `src/main.cpp`, built only
+with `PLATFORMIO_BUILD_FLAGS=-DPROBE_INPUTS`; the test file was 45 s of the
+two tones at a quarter of full scale.
+
+Why one channel is quieter, from the module's schematic
+(m5stack-doc.oss-cn-shenzhen.aliyuncs.com/1141/M144_sch_moduleaudio_v10.pdf,
+linked from M5Stack's page) and confirmed by measurement, 17 Nov 2026:
+
+- Jack J1 pin 6 goes through R8 (22 k) and C13 to the codec's RIN1 and nothing
+  else: a flat input. Measured flat: 301 Hz and 3 kHz both at -23 dB for a
+  -18 dB source.
+- Jack J1 pin 3 goes through R9 (22 k) to the net MIC_MONO_IN and C14 to LIN1.
+  MIC_MONO_IN also has C9 (100 nF) to the headset-microphone switch U6, whose
+  input has R6 (3.3 k) to the supply. That loads the signal more the higher
+  the frequency. Measured against the flat channel: -5 dB at 108 Hz, -15 dB at
+  1 kHz, -16 dB at 5 kHz. So this channel is both quieter and bass-heavy.
+  Removing C9 should make it match the other; not tried, and it gives up the
+  headset microphone.
+- The same pin has a switchable 3.3 k pull-up to the supply (Q1, R16), meant
+  to power a microphone. `setMICStatus(AUDIO_MIC_OPEN)` turns it on; it only switches the
+  pull-up, not the signal. The board's printed diagram calls this the MIC /
+  LINE switch, with "OFFSET". The firmware had it on, which put DC on the
+  source's output; it is off since 17 Nov 2026, and the levels on both
+  channels measured exactly the same with it off.
+- The I2S buffer's first sample of each pair is the codec's right channel
+  (RIN1), the second its left (LIN1), going by which input selection silences
+  which. So "the left channel" in older notes here and in the code means RIN1,
+  the flat input: the mono takes so far came from the good one.
+- The codec's input 2 is wired to the headphone output (R14, R15), not to a
+  jack.
 
 Idea for the Pi version, for later (Jens, 17 Nov 2026): its Dropbox linking
 could also leave out the redirect address and have the code pasted in, which
