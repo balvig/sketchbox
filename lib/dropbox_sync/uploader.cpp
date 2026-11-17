@@ -7,26 +7,18 @@
 
 #include <atomic>
 
+#include "dropbox.h"
 #include "dropbox_ca.h"
 
-#if __has_include("secrets.h")
-#include "secrets.h"
-#define HAVE_SECRETS 1
-#else
-#define HAVE_SECRETS 0
-#define WIFI_SSID ""
-#define WIFI_PASSWORD ""
-#define DROPBOX_TOKEN ""
-#endif
+#include "network.h"
 
 namespace uploader {
 
 namespace {
 
 constexpr char kHost[] = "content.dropboxapi.com";
-constexpr size_t kHandoverBytes = 8192;
+constexpr size_t kHandoverBytes = 4096;
 constexpr size_t kSendBytes = 4096;
-constexpr uint32_t kWifiWaitMs = 20000;
 constexpr uint32_t kStarvedMs = 10000;  // no data from the main loop
 constexpr uint32_t kStalledMs = 30000;  // the network takes nothing
 
@@ -51,19 +43,6 @@ void finish(State how, const char* format, ...) {
   current.store(how);
 }
 
-bool joinWifi() {
-  if (WiFi.status() == WL_CONNECTED) return true;
-  WiFi.mode(WIFI_STA);
-  WiFi.setSleep(false);  // faster, at the cost of battery
-  WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
-  uint32_t began = millis();
-  while (WiFi.status() != WL_CONNECTED && millis() - began < kWifiWaitMs) delay(100);
-  Serial.printf("wifi: %s after %u ms, signal %d dBm\n",
-                WiFi.status() == WL_CONNECTED ? "joined" : "not joined",
-                (unsigned)(millis() - began), WiFi.RSSI());
-  return WiFi.status() == WL_CONNECTED;
-}
-
 // Reads Dropbox's reply: the status code, with the start of its explanation
 // in the log when it is not 200. 0 if there is no reply.
 int readReply(WiFiClientSecure& client) {
@@ -74,6 +53,7 @@ int readReply(WiFiClientSecure& client) {
   String status = client.readStringUntil('\n');
   status.trim();
   int code = status.length() > 12 ? status.substring(9, 12).toInt() : 0;
+  if (code == 401) dropbox::rejected();  // a new access token next time
   if (code != 200) {
     while (client.connected() && client.readStringUntil('\n').length() > 1) {
     }  // skip the headers
@@ -85,7 +65,11 @@ int readReply(WiFiClientSecure& client) {
 
 void sendOne() {
   static uint8_t chunk[kSendBytes];
-  if (!joinWifi()) return finish(kFailed, "No Wi-Fi");
+  if (!net::online()) return finish(kFailed, "No Wi-Fi");
+  String token;
+  if (!dropbox::accessToken(token)) {
+    return finish(kFailed, dropbox::linked() ? "No Dropbox access" : "Dropbox not linked");
+  }
 
   WiFiClientSecure client;
   client.setCACert(kDropboxRoots);
@@ -102,7 +86,7 @@ void sendOne() {
                 "Content-Type: application/octet-stream\r\n"
                 "Content-Length: %u\r\n"
                 "Connection: close\r\n\r\n",
-                kHost, DROPBOX_TOKEN, fileName, fileSize);
+                kHost, token.c_str(), fileName, fileSize);
 
   startedMs.store(millis());
   current.store(kSending);
@@ -151,9 +135,14 @@ void sendOne() {
 }
 
 void run(void*) {
+  net::start();
   for (;;) {
-    ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
-    sendOne();
+    // Wakes for an upload, and twice a second to keep Wi-Fi up (the device's
+    // page needs it) and to exchange a linking code if one has come in.
+    bool upload = ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(500)) > 0;
+    net::keepUp();
+    if (net::online()) dropbox::work();
+    if (upload) sendOne();
   }
 }
 
@@ -166,7 +155,7 @@ void begin() {
   xTaskCreatePinnedToCore(run, "upload", 12288, nullptr, 2, &task, 0);
 }
 
-bool configured() { return HAVE_SECRETS; }
+bool configured() { return dropbox::configured(); }
 
 bool busy() {
   int s = current.load();

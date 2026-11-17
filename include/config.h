@@ -1,0 +1,40 @@
+// Settings, all fine to commit. The Wi-Fi name and password are not here:
+// they are entered on the device's own page and kept in its memory.
+#pragma once
+#include <stdint.h>
+
+namespace config {
+
+// The "App key" of the Dropbox app takes are sent to, from its page in the
+// Dropbox app console. Not a secret: it only says which app is asking, and it
+// appears in the address the user opens when linking. (The app secret is not
+// used and must never be put on the device.) The app needs the
+// files.content.write permission. Empty: nothing is uploaded.
+// The device's name: the heading of its web page and the name of the hotspot
+// it opens for Wi-Fi setup.
+constexpr char kDeviceName[] = "Sketchbox-M5";
+
+constexpr char kDropboxAppKey[] = "itcb22kycicimai";
+
+// ---- When a take starts and ends ----
+// The level and the silence are the Pi version's (SoX: silence 1 0.1 3% 1 3.0 3%).
+
+// How loud counts as sound, in percent of full scale. 3 % is about -30 dB.
+constexpr int kLoudPercent = 3;
+// This much quiet ends a take.
+constexpr uint32_t kSilenceMs = 3000;
+// Quiet left at the end of the file after the last sound.
+constexpr uint32_t kTailMs = 500;
+// A take needs this much sound in it, counting only the loud parts, so a few
+// clicks or bumps with quiet in between do not add up to one. The Pi version
+// uses 100; Jens chose 500 for this one (17 Nov 2026).
+constexpr uint32_t kShortestMs = 500;
+// Audio kept from just before the sound started, so its attack is not cut.
+constexpr uint32_t kLeadMs = 23;
+// With enough memory (PSRAM, so the Fire but not the Basic), wait until there
+// has been kShortestMs of sound before starting the take, as the Pi version
+// does, holding the audio back meanwhile. Without PSRAM, or with this false,
+// the take starts at once and is thrown away afterwards if it was too short.
+constexpr bool kWaitBeforeStarting = true;
+
+}  // namespace config

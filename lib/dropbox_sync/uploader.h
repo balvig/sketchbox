@@ -14,7 +14,7 @@ enum State { kIdle, kConnecting, kSending, kDone, kFailed };
 // Call once from setup().
 void begin();
 
-// False when there is no include/secrets.h.
+// False when config.h has no Dropbox app key.
 bool configured();
 
 // Starts sending `size` bytes to Dropbox as `name`. False if one is already

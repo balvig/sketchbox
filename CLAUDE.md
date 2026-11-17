@@ -124,9 +124,65 @@ and `kWaitBeforeStarting` true, the take only starts once a sound has lasted
 held back in PSRAM (about 3.5 s of room) and goes at the start of the take, so
 "REC" never shows for a click. Without PSRAM the take starts on the first loud
 block and is thrown away afterwards if too short. Both keep the same takes.
-These are constants at the top of `src/main.cpp` (Jens wants them configurable
-in code, not on the device).
+These settings, with the trigger level and silence time, are in the committed
+`include/config.h` (Jens wants them configurable in code, not on the device).
 
-Next, in order: Wi-Fi setup and Dropbox linking on the device (with a refresh
-token); a proper screen. On the Fire, repeat the upload test alone and during
-a take.
+Minimum length counts loud audio only (17 Nov 2026, flashed, not yet tried by
+Jens): a take is kept if it holds at least `kShortestFrames` (0.5 s) of loud
+blocks in total. Before, it was the time from the first loud block to the
+last, so a few clicks spread over a second became a take (Jens saw short
+recordings kept; the log showed takes of 1.7 s and 4.3 s). On the Fire the
+take starts once that much loud audio has been heard.
+
+Step 5 (17 Nov 2026, flashed to the Basic, linking itself not yet tried):
+Dropbox linking on the device (`src/dropbox.cpp`, `src/portal.cpp`). The
+device serves a page at its address (shown on the top line of the screen) with
+a link to Dropbox's approval page and a box for the code Dropbox then shows.
+PKCE, so only the app key is built in (`kDropboxAppKey` in the committed
+`include/config.h`; it is not a secret), no app secret. The refresh token is kept in NVS
+(`dropbox` / `refresh`); access tokens are fetched as needed and after a 401.
+The four-hour `DROPBOX_TOKEN` is no longer used. Wi-Fi now joins at start-up,
+not at the first upload. The Pi version's Dropbox app can be reused if its app
+key is put in; it must allow PKCE (on by default).
+
+Linking tried by Jens (17 Nov 2026): it works with the Pi version's Dropbox
+app, whose app key is now in `include/config.h` (taken from the Pi version's
+Rails credentials; the app secret was left there). After a restart the device
+fetched an access token with the stored refresh token and sent two waiting
+takes.
+
+Memory on the Basic, again: the linking page and tokens cost about 10 KB, and
+uploads stalled once more (least free memory 41 KB). Fixed by replacing the
+library's I2S driver (8 x 512 frames each way, 32 KB) with one of 6 x 256
+(12 KB) in `shrinkAudioDriver()`, and halving the upload hand-over buffer to
+4 KB. Now 122 KB is free before an upload and 67 KB at the lowest point. The
+smaller driver buffer holds 35 ms of audio where it held 93 ms. Not yet
+confirmed after this change: that recording and monitoring still sound right,
+and how long the capture gaps are.
+
+Step 6 (17 Nov 2026, flashed to the Basic): Wi-Fi setup on the device. The
+network's name and password are kept in NVS (`wifi`) and nowhere else: there
+is no secrets file any more (removed 17 Nov; Jens's call). With none, or if it cannot be
+joined within 30 s of switching on, the device opens an open hotspot named
+after the device ("Sketchbox-M5") with a page for entering them at
+192.168.4.1; saving restarts the device. The page also has "Change Wi-Fi
+network". Seen working: joining the built-in network, both pages, and (by
+accident) the hotspot opening. Jens then set the network through the hotspot
+(17 Nov): the device restarted, joined, was still linked to Dropbox and sent
+a take recorded while it was offline.
+
+Dropbox syncing is a library of its own, `lib/dropbox_sync` (17 Nov 2026):
+Jens wants it reusable in m5drums later, so keep it free of anything about
+takes or recording. `dropsync.h` is its whole interface; the recorder hands
+it the app key, the device name and a function saying which files are ready. Its README lists what a host firmware must
+provide. Do not include project headers (`config.h`) from inside it: PlatformIO does
+not put the project's `include/` on a library's path.
+
+Next, in order: a proper screen. On the Fire, repeat the upload test alone
+and during a take. Since the audio driver's buffers were shrunk, a take on
+the Basic recorded with no dropped frames and a longest capture gap of 5 ms;
+nobody has yet listened to one.
+
+Idea for the Pi version, for later (Jens, 17 Nov 2026): its Dropbox linking
+could also leave out the redirect address and have the code pasted in, which
+would remove the self-signed certificate step from linking. Not started.

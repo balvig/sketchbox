@@ -16,9 +16,12 @@
 #include <SPI.h>
 #include <unistd.h>
 
+#include <driver/i2s.h>
+
 #include <atomic>
 
-#include "uploader.h"
+#include "config.h"
+#include "dropsync.h"
 
 namespace {
 
@@ -31,25 +34,21 @@ constexpr size_t kHeaderSize = 44;
 constexpr uint8_t kModuleAddress = 0x33;  // the module's own controller
 constexpr uint8_t kCodecAddress = 0x10;   // the ES8388 itself
 constexpr uint32_t kI2cHz = 400000;
-// The I2S driver holds 8 x 512 frames (93 ms). If the capture task is away
-// for longer than that, audio is lost before it reaches us.
-constexpr uint32_t kDriverBufferMs = 8 * 512 * 1000 / kSampleRate;
+// What the I2S driver holds, each way: 6 x 256 frames (35 ms). If the capture
+// task is away for longer than that, audio is lost before it reaches us. The
+// library's own 8 x 512 took 32 KB, which the Basic needs for uploading.
+constexpr int kDriverBuffers = 6;
+constexpr int kDriverBufferFrames = 256;
+constexpr uint32_t kDriverBufferMs = kDriverBuffers * kDriverBufferFrames * 1000 / kSampleRate;
 
-// When a take starts and ends. The level and the 3 s are the Pi version's
-// (SoX: silence 1 0.1 3% 1 3.0 3%).
-constexpr int kLoud = 32768 * 3 / 100;               // 3 % of full scale, about -30 dB
-constexpr uint32_t kSilenceFrames = kSampleRate * 3; // this much quiet ends a take
-constexpr uint32_t kTailFrames = kSampleRate / 2;    // quiet kept at the end of the file
-// A sound has to last this long to become a take; anything shorter is a click
-// or a bump. Half a second, longer than the Pi version's 0.1 s (Jens, 17 Nov).
-constexpr uint32_t kShortestFrames = kSampleRate / 2;
-// Audio kept from just before the sound started, so its attack is not cut.
-constexpr size_t kLeadBlocks = 4;  // 23 ms
-// With enough memory (PSRAM), wait until a sound has lasted kShortestFrames
-// before starting the take, as the Pi version does, holding the audio back
-// meanwhile. Without, or with this set to false, the take starts at once and
-// is thrown away afterwards if the sound turns out too short.
-constexpr bool kWaitBeforeStarting = true;
+// When a take starts and ends: the settings in config.h, in the units used
+// here.
+constexpr int kLoud = 32768 * config::kLoudPercent / 100;
+constexpr uint32_t kSilenceFrames = kSampleRate * config::kSilenceMs / 1000;
+constexpr uint32_t kTailFrames = kSampleRate * config::kTailMs / 1000;
+constexpr uint32_t kShortestFrames = kSampleRate * config::kShortestMs / 1000;
+constexpr size_t kLeadBlocks =
+    (kSampleRate * config::kLeadMs / 1000 + kBlockFrames - 1) / kBlockFrames;  // rounded up
 
 // As in m5drums: the built-in speaker's DAC is tied to I2S port 0.
 M5ModuleAudio module(I2S_NUM_1);
@@ -70,12 +69,13 @@ enum Phase { kDisarmed, kListening, kRecording, kFinishing };
 std::atomic<int> phase{kDisarmed};
 std::atomic<uint32_t> keptFrames{0};      // frames put in the ring this take
 std::atomic<uint32_t> lastLoudFrame{0};   // where in the take sound was last heard
+std::atomic<uint32_t> loudFrames{0};      // how much of the take was loud
 
 // The most recent blocks heard while listening, oldest overwritten first:
 // what goes at the start of a take once it is decided that one has begun.
 int16_t* held = nullptr;
 size_t heldBlocks = 0;      // how many it has room for
-uint32_t confirmFrames = 0; // how long a sound must last before the take starts
+uint32_t confirmFrames = 0; // how much sound there must be before the take starts
 std::atomic<int> peak{0};
 std::atomic<uint32_t> droppedFrames{0};  // no room in the ring
 std::atomic<uint32_t> ringHighWater{0};  // most bytes waiting at once
@@ -91,12 +91,6 @@ uint32_t takeBytes = 0;
 uint32_t takeStartedMs = 0;
 uint32_t slowestWriteMs = 0;
 bool cardReady = false;
-File outgoing;  // the take being uploaded
-char outgoingPath[24] = "";
-uint32_t outgoingLeft = 0;
-uint32_t uploadCheckAt = 0;  // when to look for the next take to send
-constexpr uint32_t kUploadCheckMs = 5000;
-constexpr uint32_t kUploadRetryMs = 30000;  // as on the Pi
 Preferences settings;
 // Monitoring: the capture task plays back what it reads. The codec's own
 // analogue input-to-output path gave no sound on this module (see CLAUDE.md).
@@ -141,6 +135,7 @@ void captureTask(void*) {
   size_t heldAt = 0, heldCount = 0;  // where the next block goes; how many are held
   bool heard = false;                // a sound has started but is not yet a take
   uint32_t sinceFirst = 0;           // blocks since that sound started
+  uint32_t heardLoud = 0;            // how many of them were loud
   uint32_t sinceLoud = 0;            // blocks since it was last loud
   uint32_t lastReadUs = micros();
   for (;;) {
@@ -173,6 +168,7 @@ void captureTask(void*) {
       bool loud = loudest >= kLoud;
       if (heard) {
         ++sinceFirst;
+        if (loud) ++heardLoud;
         sinceLoud = loud ? 0 : sinceLoud + 1;
         // The same rule as for ending a take: after this much quiet, whatever
         // comes next is a new sound.
@@ -180,18 +176,21 @@ void captureTask(void*) {
       } else if (loud) {
         heard = true;
         sinceFirst = sinceLoud = 0;
+        heardLoud = 1;
       }
-      // The take starts on a loud block once the sound has lasted long enough
-      // (at once if confirmFrames is 0). The main loop may disarm at the same
+      // The take starts on a loud block once there has been enough sound (at
+      // once if confirmFrames is 0). The main loop may disarm at the same
       // moment; whoever changes the phase first wins.
-      if (heard && loud && sinceFirst * kBlockFrames >= confirmFrames &&
+      if (heard && loud && heardLoud * kBlockFrames >= confirmFrames &&
           phase.compare_exchange_strong(current, kRecording)) {
-        // Everything since the sound started, and a little before.
+        // Everything since the sound started, and a little before (or as much
+        // of it as is still held, if the sound was slow to add up).
         size_t blocks = min((size_t)sinceFirst + 1 + kLeadBlocks, heldCount);
         for (size_t i = 0; i < blocks; ++i) {
           keep(held + ((heldAt + heldBlocks - blocks + i) % heldBlocks) * kBlockFrames);
         }
         lastLoudFrame.store(keptFrames.load());
+        loudFrames.store(heardLoud * kBlockFrames);
         heard = false;
         heldCount = 0;
       }
@@ -200,6 +199,7 @@ void captureTask(void*) {
       uint32_t kept = keptFrames.load();
       if (loudest >= kLoud) {
         lastLoudFrame.store(kept);
+        loudFrames += kBlockFrames;
       } else if (kept - lastLoudFrame.load() >= kSilenceFrames) {
         phase.compare_exchange_strong(current, kFinishing);
       }
@@ -323,6 +323,7 @@ void startListening() {
   drained.store(0);
   keptFrames.store(0);
   lastLoudFrame.store(0);
+  loudFrames.store(0);
   droppedFrames.store(0);
   ringHighWater.store(0);
   longestGapUs.store(0);
@@ -337,8 +338,9 @@ void finishTake() {
   char path[24];
   snprintf(path, sizeof(path), "/%s", takeName);
   uint32_t frames = takeBytes / 2;
-  uint32_t sound = min(lastLoudFrame.load(), frames);
-  if (ok && sound >= kShortestFrames) {
+  uint32_t sound = min(lastLoudFrame.load(), frames);  // where the sound ends
+  uint32_t loud = loudFrames.load();                    // how much sound there was
+  if (ok && loud >= kShortestFrames) {
     uint32_t keepBytes = min(frames, sound + kTailFrames) * 2;
     uint8_t header[kHeaderSize];
     buildHeader(header, keepBytes);
@@ -350,14 +352,15 @@ void finishTake() {
     bool cut = truncate(full, kHeaderSize + keepBytes) == 0;
     snprintf(notice, sizeof(notice), ok ? "Saved %.8s %.1f s" : "Card error: take cut?", takeName,
              keepBytes / 2.0f / kSampleRate);
-    Serial.printf("%s: %.1f s%s, dropped %u frames, buffer peak %u of %u bytes, "
+    Serial.printf("%s: %.1f s with %.1f s of sound%s, dropped %u frames, buffer peak %u of %u bytes, "
                   "slowest write %u ms, longest capture gap %u ms\n",
-                  takeName, keepBytes / 2.0 / kSampleRate, cut ? "" : " (silence not cut off)",
+                  takeName, keepBytes / 2.0 / kSampleRate, loud / (float)kSampleRate,
+                  cut ? "" : " (silence not cut off)",
                   droppedFrames.load(), ringHighWater.load(), (unsigned)ringSize, slowestWriteMs,
                   longestGapUs.load() / 1000);
     ++nextIndex;
     settings.putInt("next", nextIndex);
-    uploadCheckAt = millis();  // send it straight away
+    dropsync::lookNow();  // send it straight away
   } else if (!ok) {
     // Leave whatever reached the card; it may be recoverable.
     take.close();
@@ -367,7 +370,8 @@ void finishTake() {
     take.close();
     SD.remove(path);
     if (frames > 0) strcpy(notice, "Too short: not kept");
-    Serial.printf("%s: not kept (%.2f s of sound)\n", takeName, sound / (float)kSampleRate);
+    Serial.printf("%s: not kept (%.2f s of sound over %.2f s)\n", takeName, loud / (float)kSampleRate,
+                  sound / (float)kSampleRate);
   }
   if (!ok) cardReady = false;
   phase.store(kDisarmed);
@@ -390,84 +394,40 @@ void toggleArmed() {
   }
 }
 
-// Looks in the card's top folder for the oldest finished take.
-bool findPending(char* path, size_t size) {
-  File root = SD.open("/");
-  if (!root) return false;
-  char oldest[20] = "";
-  for (File file = root.openNextFile(); file; file = root.openNextFile()) {
-    const char* name = file.name();
-    if (name[0] == '/') ++name;
-    size_t length = strlen(name);
-    bool isTake = !file.isDirectory() && length > 8 && length < sizeof(oldest) &&
-                  strncmp(name, "take", 4) == 0 && strcmp(name + length - 4, ".wav") == 0;
-    // Not the one that is open for the next take, and nothing without audio.
-    bool inUse = phase.load() != kDisarmed && strcmp(name, takeName) == 0;
-    if (isTake && !inUse && file.size() > kHeaderSize &&
-        (!oldest[0] || strcmp(name, oldest) < 0)) {
-      strcpy(oldest, name);
-    }
-    file.close();
-  }
-  root.close();
-  if (!oldest[0]) return false;
-  snprintf(path, size, "/%s", oldest);
-  return true;
+// For the Dropbox syncing: a file in the card's top folder is ready to be
+// sent if it is a take with audio in it and not the one open for writing.
+bool readyToSend(const char* name, uint32_t size) {
+  size_t length = strlen(name);
+  bool isTake = length > 8 && strncmp(name, "take", 4) == 0 && strcmp(name + length - 4, ".wav") == 0;
+  bool inUse = phase.load() != kDisarmed && strcmp(name, takeName) == 0;
+  return isTake && !inUse && size > kHeaderSize;
 }
 
-// Starts sending the oldest finished take, if there is one and nothing is
-// being sent already.
-void startNextUpload() {
-  if (!uploader::configured() || uploader::busy() || outgoing || !cardReady) return;
-  if ((int32_t)(millis() - uploadCheckAt) < 0 || phase.load() == kFinishing) return;
-  uploadCheckAt = millis() + kUploadCheckMs;
-  if (!findPending(outgoingPath, sizeof(outgoingPath))) return;
-  outgoing = SD.open(outgoingPath, FILE_READ);
-  if (!outgoing) return;
-  outgoingLeft = outgoing.size();
-  uploader::start(outgoingPath + 1, outgoingLeft);
-}
-
-// Hands the next part of the file to the uploader, a little per call so
-// recording, the screen and the buttons carry on, and deals with the outcome.
-void serviceUpload() {
-  static uint8_t chunk[2048];
-  if (!outgoing) return;
-  if (uploader::busy()) {
-    for (int reads = 0; reads < 4 && outgoingLeft > 0 && uploader::room() >= sizeof(chunk); ++reads) {
-      size_t n = outgoing.read(chunk, min((uint32_t)sizeof(chunk), outgoingLeft));
-      if (n == 0) break;
-      uploader::feed(chunk, n);
-      outgoingLeft -= n;
-    }
-    uint32_t total = outgoing.size();
-    uint32_t ms = uploader::elapsedMs();
-    if (uploader::state() == uploader::kConnecting) {
-      strcpy(notice, "Upload: connecting");
-    } else {
-      snprintf(notice, sizeof(notice), "Upload %u%%  %u KB/s",
-               (unsigned)(uploader::sentBytes() * 100ull / (total ? total : 1)),
-               (unsigned)(ms ? uploader::sentBytes() / 1024.0f * 1000 / ms : 0));
-    }
-    return;
-  }
-  outgoing.close();
-  if (uploader::state() != uploader::kDone) {
-    strlcpy(notice, uploader::result(), sizeof(notice));
-    uploadCheckAt = millis() + kUploadRetryMs;
-    return;
-  }
-  // Dropbox has it: move it out of the way, so it is not sent again.
-  char sent[32];
-  snprintf(sent, sizeof(sent), "/sent%s", outgoingPath);
-  if (!SD.exists("/sent")) SD.mkdir("/sent");
-  if (SD.exists(sent)) SD.remove(sent);
-  if (!SD.rename(outgoingPath, sent)) {
-    Serial.printf("%s: sent, but could not be moved to /sent; deleted instead\n", outgoingPath + 1);
-    SD.remove(outgoingPath);
-  }
-  snprintf(notice, sizeof(notice), "Sent %s", outgoingPath + 1);
-  uploadCheckAt = millis();  // on to the next one
+// Replaces the I2S driver the library set up with one that is the same in
+// every way but the size of its buffers (see kDriverBuffers).
+bool shrinkAudioDriver() {
+  i2s_driver_uninstall(I2S_NUM_1);
+  i2s_config_t setup = {};
+  setup.mode = (i2s_mode_t)(I2S_MODE_MASTER | I2S_MODE_TX | I2S_MODE_RX);
+  setup.sample_rate = kSampleRate;
+  setup.bits_per_sample = I2S_BITS_PER_SAMPLE_16BIT;
+  setup.channel_format = I2S_CHANNEL_FMT_RIGHT_LEFT;
+  setup.communication_format = I2S_COMM_FORMAT_STAND_I2S;
+  setup.intr_alloc_flags = ESP_INTR_FLAG_LEVEL1;
+  setup.dma_buf_count = kDriverBuffers;
+  setup.dma_buf_len = kDriverBufferFrames;
+  setup.use_apll = false;
+  setup.tx_desc_auto_clear = true;
+  setup.fixed_mclk = 0;
+  // The pins the library uses on the classic cores (see its begin()).
+  i2s_pin_config_t pins = {};
+  pins.mck_io_num = M5.getPin(m5::pin_name_t::mbus_pin24);
+  pins.bck_io_num = M5.getPin(m5::pin_name_t::mbus_pin22);
+  pins.ws_io_num = M5.getPin(m5::pin_name_t::mbus_pin21);
+  pins.data_out_num = M5.getPin(m5::pin_name_t::mbus_pin23);
+  pins.data_in_num = M5.getPin(m5::pin_name_t::mbus_pin26);
+  return i2s_driver_install(I2S_NUM_1, &setup, 0, nullptr) == ESP_OK &&
+         i2s_set_pin(I2S_NUM_1, &pins) == ESP_OK;
 }
 
 void applyGain() {
@@ -520,6 +480,9 @@ void drawLine(int row, uint16_t colour, const char* format, ...) {
 }
 
 void drawStatus() {
+  // The address of the device's web page, once it is on the network.
+  char address[16] = "";
+  strlcpy(address, dropsync::address(), sizeof(address));
   switch (phase.load()) {
     case kRecording: {
       uint32_t seconds = (millis() - takeStartedMs) / 1000;
@@ -527,10 +490,10 @@ void drawStatus() {
       break;
     }
     case kListening:
-      drawLine(4, TFT_GREEN, "Listening");
+      drawLine(4, TFT_GREEN, "Listening %s", address);
       break;
     default:
-      drawLine(4, TFT_WHITE, "Disarmed  %s", cardReady ? "" : "(no SD card)");
+      drawLine(4, TFT_WHITE, "Disarmed  %s", cardReady ? address : "(no SD card)");
   }
   uint32_t dropped = droppedFrames.load();
   uint32_t gapMs = longestGapUs.load() / 1000;
@@ -542,7 +505,11 @@ void drawStatus() {
   drawLine(156, dropped ? TFT_RED : TFT_GREEN, "Dropped   %u frames", dropped);
   drawLine(174, TFT_LIGHTGREY, "Gain +%d dB   monitor %s", gainStep * 6,
            monitoring.load() ? "on" : "off");
-  drawLine(196, TFT_YELLOW, "%s", notice);
+  // Say so when takes are piling up on the card for want of a Dropbox link.
+  // An upload under way shows its progress; otherwise the last thing that
+  // happened, or what is in the way of uploading.
+  const char* text = dropsync::busy() ? dropsync::status() : notice[0] ? notice : dropsync::hint();
+  drawLine(196, TFT_YELLOW, "%s", text);
 }
 
 void drawButtonLabels() {
@@ -590,7 +557,7 @@ void setup() {
 
   // Room to hold a sound back until it has proved long enough: the longest
   // case is a short sound, almost kSilenceFrames of quiet, then more sound.
-  if (kWaitBeforeStarting && psramFound()) {
+  if (config::kWaitBeforeStarting && psramFound()) {
     confirmFrames = kShortestFrames;
     heldBlocks = kLeadBlocks + (confirmFrames + kSilenceFrames) / kBlockFrames + 2;
     held = (int16_t*)ps_malloc(heldBlocks * kMonoBytes);
@@ -621,6 +588,7 @@ void setup() {
   module.setHPMode(AUDIO_HPMODE_NATIONAL);
   module.setSpeakerOutput(DAC_OUTPUT_OUT1);
   module.setSpeakerVolume(82);
+  if (!shrinkAudioDriver()) halt("Audio driver setup failed");
   if (mountCard()) loadNextIndex();
   Serial.printf("ready: buffer %u KB (%s), holding back %u ms, card %s\n", (unsigned)(ringSize / 1024),
                 psramFound() ? "PSRAM" : "no PSRAM",
@@ -631,7 +599,7 @@ void setup() {
   // On the main loop's core but above it in priority, so drawing and card
   // writes are interrupted for it. Core 0 is left to Wi-Fi.
   xTaskCreatePinnedToCore(captureTask, "capture", 4096, nullptr, 10, nullptr, 1);
-  uploader::begin();
+  dropsync::begin({config::kDropboxAppKey, config::kDeviceName, readyToSend});
 
   // The codec thumps when it is switched on, loudly enough to start a take.
   // Wait until the input has been quiet for half a second (3 s at most, in
@@ -676,8 +644,18 @@ void loop() {
     finishTake();
     statusAt = 0;
   }
-  startNextUpload();
-  serviceUpload();
+  // Dropbox syncing. When an upload ends, its outcome becomes the notice.
+  static bool wasSending = false;
+  dropsync::service();
+  if (wasSending && !dropsync::busy()) strlcpy(notice, dropsync::status(), sizeof(notice));
+  wasSending = dropsync::busy();
+  // New Wi-Fi details were saved: end the take properly, then start afresh.
+  if (dropsync::restartWanted()) {
+    if (armed) toggleArmed();
+    if (phase.load() == kFinishing) finishTake();
+    delay(500);  // let the page's reply go out
+    ESP.restart();
+  }
 
   uint32_t now = millis();
   if (now - meterAt >= 50) {

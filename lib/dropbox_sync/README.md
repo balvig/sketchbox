@@ -1,0 +1,51 @@
+# dropbox_sync
+
+Dropbox syncing for an ESP32 with an SD card, written for Sketchbox on the
+M5Stack and kept free of anything about takes or recording so it can be
+copied into another firmware (m5drums, say). Arduino framework, core 2.0.x.
+
+Files that appear in the card's top folder are sent to the linked Dropbox app
+folder, oldest name first, then moved to `/sent` on the card. A failed upload
+is retried after 30 s.
+
+## Using it
+
+Copy this folder into the other project's `lib/`, then:
+
+```cpp
+#include "dropsync.h"
+
+bool readyToSend(const char* name, uint32_t size) { /* a finished file of ours? */ }
+
+void setup() {
+  // ... mount the SD card ...
+  dropsync::begin({"<Dropbox app key>", "Device name", readyToSend});
+}
+
+void loop() {
+  dropsync::service();                       // every pass
+  if (dropsync::restartWanted()) ESP.restart();  // after finishing any open file
+}
+```
+
+`dropsync.h` is the whole interface: also `lookNow()` after finishing a file,
+and `busy()`, `status()`, `hint()` and `address()` for a screen.
+
+## What the host firmware must provide
+
+- The SD card mounted with the Arduino `SD` library, and **only the main loop
+  using it**. `dropsync::service()` reads the card; the network task never
+  does. (On M5Stack cores the card shares its SPI bus with the display.)
+- Memory: about 50 KB of free heap at the lowest point of an upload, or it
+  stalls (see the project's CLAUDE.md). Without PSRAM that takes care.
+
+## Parts
+
+| File | Does |
+|---|---|
+| `dropsync` | The interface; finds the next file, feeds it to the uploader, moves it when sent |
+| `uploader` | The network task: one file to Dropbox over a checked secure connection |
+| `dropbox` | Linking (PKCE, code pasted in, no app secret) and access tokens; refresh token in NVS `dropbox` |
+| `network` | Joins the stored Wi-Fi (NVS `wifi`), or opens a setup hotspot named after the device |
+| `portal` | The device's web page: Wi-Fi details and Dropbox linking |
+| `dropbox_ca.h` | The certificate authorities Dropbox is checked against |
