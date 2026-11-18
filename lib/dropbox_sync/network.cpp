@@ -20,6 +20,9 @@ String deviceName = "Device";
 String wifiName, wifiPassword;  // of the network to join
 String seen;
 std::atomic<bool> hotspot{false};
+// What the main loop has asked the network task for: 1, open the hotspot;
+// 2, close it and go back to the stored network.
+std::atomic<int> asked{0};
 uint32_t triedAt = 0;
 
 bool join(uint32_t waitMs) {
@@ -28,7 +31,8 @@ bool join(uint32_t waitMs) {
   WiFi.setSleep(false);  // faster, at the cost of battery
   WiFi.begin(wifiName.c_str(), wifiPassword.c_str());
   uint32_t began = millis();
-  while (WiFi.status() != WL_CONNECTED && millis() - began < waitMs) delay(100);
+  // (Gives up early if the hotspot is asked for meanwhile.)
+  while (WiFi.status() != WL_CONNECTED && millis() - began < waitMs && asked.load() != 1) delay(100);
   bool joined = WiFi.status() == WL_CONNECTED;
   Serial.printf("wifi: %s \"%s\" after %u ms, signal %d dBm\n", joined ? "joined" : "could not join",
                 wifiName.c_str(), (unsigned)(millis() - began), WiFi.RSSI());
@@ -81,13 +85,26 @@ void start() {
     wifiName = store.getString("name", "");
     wifiPassword = store.getString("password", "");
   }
-  // Asked for from the device (setupNextStart): straight to the hotspot, once.
-  bool asked = store.getBool("setup", false);
-  if (asked) store.remove("setup");
-  if (asked || wifiName.isEmpty() || !join(kFirstWaitMs)) openHotspot();
+  store.remove("setup");  // a flag older firmware left here, no longer used
+  if (wifiName.isEmpty() || !join(kFirstWaitMs)) openHotspot();
 }
 
 void keepUp() {
+  int wanted = asked.load();
+  if (wanted == 1 && !hotspot.load()) {
+    openHotspot();
+  } else if (wanted == 2 && hotspot.load() && !wifiName.isEmpty()) {
+    // The main loop stops answering name lookups once this is false; give
+    // the lookup it may be in the middle of time to finish.
+    hotspot.store(false);
+    delay(100);
+    names.stop();
+    WiFi.softAPdisconnect(true);
+    Serial.println("wifi: hotspot closed");
+    triedAt = millis() - kRejoinEveryMs - 1;  // join straight away
+  }
+  // (Unless another request came in meanwhile.)
+  asked.compare_exchange_strong(wanted, 0);
   if (hotspot.load() || WiFi.status() == WL_CONNECTED) return;
   if (millis() - triedAt > kRejoinEveryMs) join(kRejoinWaitMs);
 }
@@ -110,7 +127,15 @@ void save(const String& newName, const String& newPassword) {
   store.putString("password", newPassword);
 }
 
-void setupNextStart() { store.putBool("setup", true); }
+void openSetup() {
+  if (!hotspot.load()) asked.store(1);
+}
+
+void closeSetup() {
+  if (hotspot.load() && !wifiName.isEmpty()) asked.store(2);
+}
+
+bool setupOpening() { return asked.load() == 1 && !hotspot.load(); }
 
 void service() {
   if (hotspot.load()) names.processNextRequest();

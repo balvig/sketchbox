@@ -138,18 +138,19 @@ const char* address() {
   return text;
 }
 
-bool restart = false;
-
-bool restartWanted() { return restart || portal::restartWanted(); }
+bool restartWanted() { return portal::restartWanted(); }
 
 void changeWifi() {
   if (net::online()) {
     portal::show(true);
-  } else if (!net::setupMode()) {
-    net::setupNextStart();
-    restart = true;
+  } else {
+    net::openSetup();
   }
 }
+
+bool settingUp() { return net::setupOpening(); }
+
+void keepWifi() { net::closeSetup(); }
 
 void unlink() { dropbox::unlink(); }
 

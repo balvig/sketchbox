@@ -5,7 +5,8 @@
 // device opens its own open hotspot, named after the device, with a page for
 // entering them (see portal.cpp); saving restarts the device. This is checked
 // at start-up only, as on the Pi, so a router restart later does not bring
-// the hotspot up. Recording carries on throughout.
+// the hotspot up; after that the hotspot opens only when asked for
+// (openSetup). Recording carries on throughout.
 //
 // start() and keepUp() block and belong to the network task. The rest may be
 // called from the main loop.
@@ -44,10 +45,16 @@ String storedName();
 // Stores a network's name and password. The caller restarts the device.
 void save(const String& name, const String& password);
 
-// Makes the next start open the hotspot although a network is stored, for
-// changing it while that network is out of reach. The caller restarts the
-// device. Nothing stored is lost: a restart without saving joins it again.
-void setupNextStart();
+// Main loop: opens the hotspot although a network is stored, for changing it
+// while that network is out of reach. It takes the network task a few
+// seconds (it looks for networks first); setupOpening() is true meanwhile.
+// Nothing stored is lost.
+void openSetup();
+bool setupOpening();
+
+// Main loop: closes the hotspot and goes back to trying the stored network.
+// Does nothing if there is none.
+void closeSetup();
 
 // Main loop: answers the name lookups that make phones open the setup page.
 void service();

@@ -56,8 +56,15 @@ bool pageShown();
 void showPage(bool on);
 
 // The user wants another Wi-Fi network. On the network: showPage(true). Off
-// it: asks for a restart (restartWanted) into the setup hotspot.
+// it: opens the setup hotspot, which takes a few seconds; settingUp() is true
+// until setupMode() is.
 void changeWifi();
+bool settingUp();
+
+// The user does not want another network after all: closes the setup hotspot
+// and goes back to trying the stored one. Does nothing if none is stored, or
+// if the hotspot is not open.
+void keepWifi();
 
 // Forgets the Dropbox authorisation. The page is then served for linking.
 void unlink();
@@ -73,8 +80,8 @@ int signal();
 bool linked();
 int percent();
 
-// True once new Wi-Fi details were saved on the page, or changeWifi() needs
-// the hotspot: finish what is going on and restart the device (ESP.restart()).
+// True once new Wi-Fi details were saved on the page: finish what is going
+// on and restart the device (ESP.restart()).
 bool restartWanted();
 
 }  // namespace dropsync
