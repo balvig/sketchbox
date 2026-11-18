@@ -2,6 +2,7 @@
 
 #include <Arduino.h>
 #include <SD.h>
+#include <WiFi.h>
 
 #include "dropbox.h"
 #include "network.h"
@@ -22,6 +23,7 @@ char outgoingPath[40] = "";
 uint32_t outgoingLeft = 0;
 uint32_t lookAt = 0;  // when to look for the next file
 char line[27] = "";
+int percentSent = -1;  // of the file being sent; -1 when none is
 
 // Finds the ready file with the name that sorts first.
 bool findNext(char* path, size_t size) {
@@ -69,16 +71,17 @@ void carryOn() {
     }
     uint32_t total = outgoing.size();
     uint32_t ms = uploader::elapsedMs();
+    percentSent = uploader::sentBytes() * 100ull / (total ? total : 1);
     if (uploader::state() == uploader::kConnecting) {
       strcpy(line, "Upload: connecting");
     } else {
-      snprintf(line, sizeof(line), "Upload %u%%  %u KB/s",
-               (unsigned)(uploader::sentBytes() * 100ull / (total ? total : 1)),
+      snprintf(line, sizeof(line), "Upload %d%%  %u KB/s", percentSent,
                (unsigned)(ms ? uploader::sentBytes() / 1024.0f * 1000 / ms : 0));
     }
     return;
   }
   outgoing.close();
+  percentSent = -1;
   if (uploader::state() != uploader::kDone) {
     strlcpy(line, uploader::result(), sizeof(line));
     lookAt = millis() + kRetryMs;
@@ -135,6 +138,39 @@ const char* address() {
   return text;
 }
 
-bool restartWanted() { return portal::restartWanted(); }
+bool restart = false;
+
+bool restartWanted() { return restart || portal::restartWanted(); }
+
+void changeWifi() {
+  if (net::online()) {
+    portal::show(true);
+  } else if (!net::setupMode()) {
+    net::setupNextStart();
+    restart = true;
+  }
+}
+
+void unlink() { dropbox::unlink(); }
+
+bool online() { return net::online(); }
+
+bool setupMode() { return net::setupMode(); }
+
+const char* networkName() {
+  static char text[33];
+  strlcpy(text, net::setupMode() ? net::name() : net::storedName().c_str(), sizeof(text));
+  return text;
+}
+
+int signal() { return net::online() ? WiFi.RSSI() : 0; }
+
+bool linked() { return dropbox::linked(); }
+
+int percent() { return percentSent; }
+
+void showPage(bool on) { portal::show(on); }
+
+bool pageShown() { return portal::shown(); }
 
 }  // namespace dropsync

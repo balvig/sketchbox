@@ -45,8 +45,33 @@ const char* hint();
 // Where the device's page is (an IP address), empty while it has none.
 const char* address();
 
-// True once new Wi-Fi details were saved on the page: finish what is going on
-// and restart the device (ESP.restart()).
+// The device's page, for entering Wi-Fi details and linking to Dropbox, is
+// served only when needed: on the setup hotspot, and while the device is not
+// linked. pageShown() says whether it is, for showing its address().
+bool pageShown();
+
+// The user wants another Wi-Fi network. On the network: serves the page until
+// showPage(false). Off it: asks for a restart (restartWanted) into the setup
+// hotspot.
+void changeWifi();
+void showPage(bool on);
+
+// Forgets the Dropbox authorisation. The page is then served for linking.
+void unlink();
+
+// For a status display. online(): on the user's Wi-Fi. setupMode(): running
+// the setup hotspot instead. networkName(): of the Wi-Fi network, or of the
+// hotspot. signal(): in dBm, 0 when not online. linked(): to Dropbox.
+// percent(): how much of the file being sent has gone, -1 when none is.
+bool online();
+bool setupMode();
+const char* networkName();
+int signal();
+bool linked();
+int percent();
+
+// True once new Wi-Fi details were saved on the page, or changeWifi() needs
+// the hotspot: finish what is going on and restart the device (ESP.restart()).
 bool restartWanted();
 
 }  // namespace dropsync

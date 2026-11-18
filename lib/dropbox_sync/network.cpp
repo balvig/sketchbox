@@ -81,7 +81,10 @@ void start() {
     wifiName = store.getString("name", "");
     wifiPassword = store.getString("password", "");
   }
-  if (wifiName.isEmpty() || !join(kFirstWaitMs)) openHotspot();
+  // Asked for from the device (setupNextStart): straight to the hotspot, once.
+  bool asked = store.getBool("setup", false);
+  if (asked) store.remove("setup");
+  if (asked || wifiName.isEmpty() || !join(kFirstWaitMs)) openHotspot();
 }
 
 void keepUp() {
@@ -106,6 +109,8 @@ void save(const String& newName, const String& newPassword) {
   store.putString("name", newName);
   store.putString("password", newPassword);
 }
+
+void setupNextStart() { store.putBool("setup", true); }
 
 void service() {
   if (hotspot.load()) names.processNextRequest();

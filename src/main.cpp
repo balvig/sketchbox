@@ -3,11 +3,10 @@
 // seconds of silence. Takes are takeNNN.wav on the SD card, 16-bit mono,
 // 44.1 kHz.
 //
-// B arms and disarms; it starts armed. Disarming ends a take in progress.
-// A steps the input gain. C turns monitoring on and off.
+// It starts armed. Disarming ends a take in progress.
 // Finished takes are sent to Dropbox one by one, oldest first, and then moved
 // to /sent on the card. A failed upload is tried again after 30 s.
-// The screen is still the test readout: how close it came to losing audio.
+// The screens and what the buttons do are in ui.cpp.
 
 #include <M5Module_Audio.h>
 #include <M5Unified.h>
@@ -22,6 +21,8 @@
 
 #include "config.h"
 #include "dropsync.h"
+#include "takelist.h"
+#include "ui.h"
 
 namespace {
 
@@ -43,7 +44,12 @@ constexpr uint32_t kDriverBufferMs = kDriverBuffers * kDriverBufferFrames * 1000
 
 // When a take starts and ends: the settings in config.h, in the units used
 // here.
-constexpr int kLoud = 32768 * config::kLoudPercent / 100;
+// How loud counts as sound: set on the SETUP screen, in these steps (percent
+// of full scale, about -34 to -18 dB), and remembered. config.h has the
+// level a new device starts with.
+constexpr int kLoudSteps[] = {2, 3, 4, 6, 8, 12};
+std::atomic<int> loudPercent{config::kLoudPercent};
+std::atomic<int> loudLevel{32768 * config::kLoudPercent / 100};  // the same, as a sample value
 constexpr uint32_t kSilenceFrames = kSampleRate * config::kSilenceMs / 1000;
 constexpr uint32_t kTailFrames = kSampleRate * config::kTailMs / 1000;
 constexpr uint32_t kShortestFrames = kSampleRate * config::kShortestMs / 1000;
@@ -92,9 +98,6 @@ uint32_t takeStartedMs = 0;
 uint32_t slowestWriteMs = 0;
 bool cardReady = false;
 Preferences settings;
-// Monitoring: the capture task plays back what it reads. The codec's own
-// analogue input-to-output path gave no sound on this module (see CLAUDE.md).
-std::atomic<bool> monitoring{true};
 int gainStep = 0;  // 0 to 4, in steps of 6 dB
 char notice[27] = "";
 
@@ -158,14 +161,16 @@ void captureTask(void*) {
       if (abs((int)v) > loudest) loudest = abs((int)v);
     }
     raise(peak, loudest);
-    if (monitoring.load()) module.play((const uint8_t*)both, kBlockBytes);
+    // Monitoring, always on: play back what was read. The codec's own analogue
+    // input-to-output path gave no sound on this module (see CLAUDE.md).
+    module.play((const uint8_t*)both, kBlockBytes);
 
     if (current == kListening) {
       memcpy(held + heldAt * kBlockFrames, mono, kMonoBytes);
       heldAt = (heldAt + 1) % heldBlocks;
       if (heldCount < heldBlocks) ++heldCount;
 
-      bool loud = loudest >= kLoud;
+      bool loud = loudest >= loudLevel.load();
       if (heard) {
         ++sinceFirst;
         if (loud) ++heardLoud;
@@ -197,7 +202,7 @@ void captureTask(void*) {
     } else if (current == kRecording) {
       keep(mono);
       uint32_t kept = keptFrames.load();
-      if (loudest >= kLoud) {
+      if (loudest >= loudLevel.load()) {
         lastLoudFrame.store(kept);
         loudFrames += kBlockFrames;
       } else if (kept - lastLoudFrame.load() >= kSilenceFrames) {
@@ -283,7 +288,6 @@ void loadNextIndex() {
   static bool loaded = false;
   if (loaded) return;
   loaded = true;
-  settings.begin("sketchbox");
   nextIndex = settings.getInt("next", 0);
   if (nextIndex >= 1) return;
   char path[20];
@@ -361,6 +365,7 @@ void finishTake() {
     ++nextIndex;
     settings.putInt("next", nextIndex);
     dropsync::lookNow();  // send it straight away
+    takelist::refresh();
   } else if (!ok) {
     // Leave whatever reached the card; it may be recoverable.
     take.close();
@@ -496,93 +501,82 @@ void applyGain() {
   module.setMicGain((es_mic_gain_t)(gainStep * 2));
 }
 
-// ---- Screen ---------------------------------------------------------------
-
-constexpr int kMeterX = 30;
-constexpr int kMeterWidth = 190;  // leaves room for "-99 dB" at 12 px a letter
-constexpr int kMeterHeight = 16;
-constexpr float kMeterFloorDb = -60.0f;
-
-float toDb(int peak) {
-  return peak > 0 ? 20.0f * log10f(peak / 32768.0f) : -99.0f;
-}
-
-void drawMeter(int y, const char* label, int peak, bool clipped) {
-  float db = toDb(peak);
-  int filled = (int)((db - kMeterFloorDb) / -kMeterFloorDb * kMeterWidth);
-  filled = constrain(filled, 0, kMeterWidth);
-  uint16_t colour = db > -3 ? TFT_RED : db > -12 ? TFT_YELLOW : TFT_GREEN;
-  M5.Display.fillRect(kMeterX, y, filled, kMeterHeight, colour);
-  M5.Display.fillRect(kMeterX + filled, y, kMeterWidth - filled, kMeterHeight, 0x2104);
-  // The level that starts a take, as a line across the bar and a little beyond.
-  int mark = kMeterX + (int)((toDb(kLoud) - kMeterFloorDb) / -kMeterFloorDb * kMeterWidth);
-  M5.Display.drawFastVLine(mark, y - 4, kMeterHeight + 8, TFT_WHITE);
-  M5.Display.setTextColor(clipped ? TFT_RED : TFT_WHITE, TFT_BLACK);
-  M5.Display.setCursor(4, y);
-  M5.Display.print(label);
-  M5.Display.setCursor(kMeterX + kMeterWidth + 8, y);
-  if (clipped) {
-    M5.Display.print("CLIP   ");
-  } else {
-    M5.Display.printf("%4d dB", (int)max(db, -99.0f));
-  }
-}
-
-// One line of text, padded so it covers whatever was there before.
-void drawLine(int row, uint16_t colour, const char* format, ...) {
-  char text[27];
-  va_list args;
-  va_start(args, format);
-  vsnprintf(text, sizeof(text), format, args);
-  va_end(args);
-  M5.Display.setTextColor(colour, TFT_BLACK);
-  M5.Display.setCursor(4, row);
-  M5.Display.printf("%-26s", text);
-}
-
-void drawStatus() {
-  // The address of the device's web page, once it is on the network.
-  char address[16] = "";
-  strlcpy(address, dropsync::address(), sizeof(address));
-  switch (phase.load()) {
-    case kRecording: {
-      uint32_t seconds = (millis() - takeStartedMs) / 1000;
-      drawLine(4, TFT_RED, "REC %02u:%02u  %s", seconds / 60, seconds % 60, takeName);
+#ifdef SCREENSHOT
+// For working on the screens, built only with -DSCREENSHOT: letters sent over
+// the serial port press buttons (a, b, c; h holds the middle one), t starts a
+// take and s sends
+// back what is on the display, one line of hex (RGB565) per row.
+ui::Action serialCommand() {
+  if (!Serial.available()) return ui::kNothing;
+  switch (Serial.read()) {
+    case 'a': return ui::press(0, false);
+    case 'b': return ui::press(1, false);
+    case 'c': return ui::press(2, false);
+    case 'h': return ui::press(1, true);
+    case 't': {  // start a take without a sound; it ends as too short
+      int expected = kListening;
+      phase.compare_exchange_strong(expected, kRecording);
       break;
     }
-    case kListening:
-      drawLine(4, TFT_GREEN, "Listening %s", address);
+    case 's': {
+      static uint16_t row[320];
+      Serial.println("SCREEN BEGIN");
+      for (int y = 0; y < 240; ++y) {
+        M5.Display.readRect(0, y, 320, 1, row);
+        for (uint16_t pixel : row) Serial.printf("%04x", pixel);
+        Serial.println();
+      }
+      Serial.println("SCREEN END");
+    }
+  }
+  return ui::kNothing;
+}
+#endif
+
+void act(ui::Action action) {
+  static int gainBefore = 0, loudBefore = config::kLoudPercent;  // for cancelling a change
+  switch (action) {
+    case ui::kArm:
+      toggleArmed();
+      break;
+    case ui::kThresholdUp:
+    case ui::kThresholdDown: {
+      // One step along kLoudSteps, stopping at the ends.
+      int count = sizeof(kLoudSteps) / sizeof(kLoudSteps[0]);
+      int at = 0;
+      while (at < count - 1 && kLoudSteps[at] < loudPercent.load()) ++at;
+      at = constrain(at + (action == ui::kThresholdUp ? 1 : -1), 0, count - 1);
+      loudPercent.store(kLoudSteps[at]);
+      loudLevel.store(32768 * kLoudSteps[at] / 100);
+      settings.putInt("loud", kLoudSteps[at]);
+      break;
+    }
+    case ui::kRemember:
+      gainBefore = gainStep;
+      loudBefore = loudPercent.load();
+      break;
+    case ui::kRestore:
+      gainStep = gainBefore;
+      applyGain();
+      if (loudBefore != loudPercent.load()) {
+        loudPercent.store(loudBefore);
+        loudLevel.store(32768 * loudBefore / 100);
+        settings.putInt("loud", loudBefore);
+      }
+      break;
+    case ui::kGainUp:
+    case ui::kGainDown:
+      gainStep = constrain(gainStep + (action == ui::kGainUp ? 1 : -1), 0, 4);
+      applyGain();
       break;
     default:
-      drawLine(4, TFT_WHITE, "Disarmed  %s", cardReady ? address : "(no SD card)");
+      break;
   }
-  uint32_t dropped = droppedFrames.load();
-  uint32_t gapMs = longestGapUs.load() / 1000;
-  drawLine(84, TFT_LIGHTGREY, "Size      %.1f MB", takeBytes / 1048576.0f);
-  drawLine(102, TFT_LIGHTGREY, "Buffer    %u%% of %u KB",
-           (unsigned)(ringHighWater.load() * 100ull / ringSize), (unsigned)(ringSize / 1024));
-  drawLine(120, TFT_LIGHTGREY, "Card      %u ms slowest", slowestWriteMs);
-  drawLine(138, gapMs >= kDriverBufferMs ? TFT_RED : TFT_LIGHTGREY, "Capture   %u ms gap", gapMs);
-  drawLine(156, dropped ? TFT_RED : TFT_GREEN, "Dropped   %u frames", dropped);
-  drawLine(174, TFT_LIGHTGREY, "Gain +%d dB   monitor %s", gainStep * 6,
-           monitoring.load() ? "on" : "off");
-  // Say so when takes are piling up on the card for want of a Dropbox link.
-  // An upload under way shows its progress; otherwise the last thing that
-  // happened, or what is in the way of uploading.
-  const char* text = dropsync::busy() ? dropsync::status() : notice[0] ? notice : dropsync::hint();
-  drawLine(196, TFT_YELLOW, "%s", text);
-}
-
-void drawButtonLabels() {
-  M5.Display.setTextColor(TFT_DARKGREY, TFT_BLACK);
-  M5.Display.setTextDatum(top_center);
-  M5.Display.drawString("gain", 65, 222);
-  M5.Display.drawString("arm", 160, 222);
-  M5.Display.drawString("monitor", 255, 222);
-  M5.Display.setTextDatum(top_left);
 }
 
 void halt(const char* message) {
+  M5.Display.setFont(&fonts::Font0);
+  M5.Display.setTextSize(2);
   M5.Display.setTextColor(TFT_RED, TFT_BLACK);
   M5.Display.setCursor(4, 100);
   M5.Display.print(message);
@@ -600,9 +594,20 @@ void setup() {
   cfg.internal_spk = false;
   cfg.internal_mic = false;
   M5.begin(cfg);
-  M5.Display.fillScreen(TFT_BLACK);
-  M5.Display.setTextSize(2);
-  M5.Display.setTextWrap(false);
+
+  // Red power button: one short press turns the device on, and off again, as
+  // in m5drums. These are settings in the IP5306 power chip (I2C 0x75,
+  // register 0x01): bit 5 = on/off with one short press; bit 7 = long press
+  // instead of double press, which must stay clear (with it set, the Gray
+  // would not turn on from battery). The chip keeps the settings while the
+  // battery is connected. The button also resets the processor and cannot be
+  // read, so switching off cuts a take in progress short: disarm first.
+  M5.In_I2C.bitOff(0x75, 0x01, 0x80, 100000);
+  M5.In_I2C.bitOn(0x75, 0x01, 0x20, 100000);
+  ui::begin();
+  settings.begin("sketchbox");
+  loudPercent.store(constrain(settings.getInt("loud", config::kLoudPercent), kLoudSteps[0], 12));
+  loudLevel.store(32768 * loudPercent.load() / 100);
 
   // 2 MB (24 s of audio) with PSRAM. Without, only 16 KB (a fifth of a
   // second): the upload stalls when less than roughly 50 KB of memory is free
@@ -657,12 +662,13 @@ void setup() {
   probeInputs();
 #endif
   if (mountCard()) loadNextIndex();
+  Serial.printf("power: battery %d%%, charging %d, power chip setting 0x%02X\n",
+                (int)M5.Power.getBatteryLevel(), (int)M5.Power.isCharging(),
+                M5.In_I2C.readRegister8(0x75, 0x01, 100000));
   Serial.printf("ready: buffer %u KB (%s), holding back %u ms, card %s\n", (unsigned)(ringSize / 1024),
                 psramFound() ? "PSRAM" : "no PSRAM",
                 (unsigned)(heldBlocks * kBlockFrames * 1000 / kSampleRate), cardReady ? "ok" : "missing");
 
-  drawButtonLabels();
-  drawStatus();
   // On the main loop's core but above it in priority, so drawing and card
   // writes are interrupted for it. Core 0 is left to Wi-Fi.
   xTaskCreatePinnedToCore(captureTask, "capture", 4096, nullptr, 10, nullptr, 1);
@@ -674,47 +680,38 @@ void setup() {
   uint32_t began = millis(), quietSince = began;
   while (millis() - began < 3000 && millis() - quietSince < 500) {
     delay(20);
-    if (peak.exchange(0) >= kLoud) quietSince = millis();
+    if (peak.exchange(0) >= loudLevel.load()) quietSince = millis();
   }
   Serial.printf("input settled after %u ms\n", (unsigned)(millis() - began));
   if (armed) startListening();
 }
 
 void loop() {
-  static uint32_t meterAt = 0, statusAt = 0, clippedAt = 0;
+  static uint32_t meterAt = 0, clippedAt = 0;
+  static int level = 0;
 
   M5.update();
-  if (M5.BtnB.wasPressed()) {
-    toggleArmed();
-    statusAt = 0;
-  }
-  if (M5.BtnA.wasPressed()) {
-    gainStep = (gainStep + 1) % 5;
-    applyGain();
-    statusAt = 0;
-  }
-  if (M5.BtnC.wasClicked()) {
-    monitoring.store(!monitoring.load());
-    statusAt = 0;
-  }
+  act(ui::buttons());
+#ifdef SCREENSHOT
+  act(serialCommand());
+#endif
 
   int current = phase.load();
   if (current == kRecording) {
     if (takeStartedMs == 0) {
       takeStartedMs = millis();
       notice[0] = 0;
-      statusAt = 0;
     }
     if (!drain(false)) phase.store(kFinishing);  // card error: finishTake reports it
   }
-  if (phase.load() == kFinishing) {
-    finishTake();
-    statusAt = 0;
-  }
+  if (phase.load() == kFinishing) finishTake();
   // Dropbox syncing. When an upload ends, its outcome becomes the notice.
   static bool wasSending = false;
   dropsync::service();
-  if (wasSending && !dropsync::busy()) strlcpy(notice, dropsync::status(), sizeof(notice));
+  if (wasSending && !dropsync::busy()) {
+    strlcpy(notice, dropsync::status(), sizeof(notice));
+    takelist::refresh();
+  }
   wasSending = dropsync::busy();
   // New Wi-Fi details were saved: end the take properly, then start afresh.
   if (dropsync::restartWanted()) {
@@ -725,15 +722,23 @@ void loop() {
   }
 
   uint32_t now = millis();
-  if (now - meterAt >= 50) {
+  if (now - meterAt >= 40) {
     meterAt = now;
-    int level = peak.exchange(0);
-    if (level >= 32760) clippedAt = now;
-    drawMeter(40, "In", level, clippedAt && now - clippedAt < 1000);
+    level = peak.exchange(0);
+    if (level >= 32760) clippedAt = now ? now : 1;
   }
-  if (now - statusAt >= 500 || statusAt == 0) {
-    statusAt = now ? now : 1;
-    drawStatus();
-  }
+  current = phase.load();
+  ui::Recorder view = {};
+  view.state = current == kRecording ? ui::Recorder::kRecording
+               : current == kListening ? ui::Recorder::kReady : ui::Recorder::kOff;
+  view.cardReady = cardReady;
+  view.takeNumber = nextIndex;
+  view.seconds = takeStartedMs ? (now - takeStartedMs) / 1000 : 0;
+  view.level = level;
+  view.clipped = clippedAt && now - clippedAt < 1000;
+  view.threshold = loudLevel.load();
+  view.gainDb = gainStep * 6;
+  view.notice = notice;
+  ui::draw(view);
   delay(1);
 }

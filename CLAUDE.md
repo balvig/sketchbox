@@ -178,7 +178,90 @@ it the app key, the device name and a function saying which files are ready. Its
 provide. Do not include project headers (`config.h`) from inside it: PlatformIO does
 not put the project's `include/` on a library's path.
 
-Next, in order: a proper screen. On the Fire, repeat the upload test alone
+Screens (18 Nov 2026, flashed to the Basic, layout checked from screenshots,
+not yet used by Jens): `src/ui.cpp`. Three screens, TAPE (cassette with
+turning reels, time, meter with the trigger level marked), SETUP (Wi-Fi and
+Dropbox status; settings: setup page, input gain; monitoring is always on, Jens did not
+want an option for it, 18 Nov) and FILES (takes on
+the card, read one file per loop pass by `src/takelist.cpp`). Left and right
+buttons change screen; the middle one acts on the screen (arm/disarm; into the
+settings; next page). In the settings left and right are up and down, the
+middle button changes the marked one and holding it comes back out (Jens's
+design, 18 Nov, as in m5drums). The reels only turn; Jens did not want the
+tape winding across. A top bar always
+shows Dropbox, Wi-Fi and battery. Jens asked for a Teenage Engineering look:
+white line drawing on black, small capitals, orange, red, green and blue as
+accents. Drawn straight to the display, only what changed (no memory for a
+sprite on the Basic).
+
+The setup page is no longer always served (Jens's suggestion, 18 Nov): only
+while "WEB PAGE" is on in the SETUP screen, which then shows the address and
+a QR code. It starts on if the device is not linked to Dropbox, and is always
+on in hotspot mode. The web server only exists while the page is on.
+
+Screenshots: build with `PLATFORMIO_BUILD_FLAGS=-DSCREENSHOT` and the device
+takes letters over serial: a, b, c press buttons, h holds the middle one, t
+starts a take, s sends the display back as hex (reading the panel works on the
+Basic). That is how the layout was checked without seeing the device.
+
+After Jens's comments on the screenshots (18 Nov): the cassette is drawn
+large and only its right half pokes in from the left, readout on the right;
+the top left shows only the current screen's name; no signal figure, no
+placeholder where the QR code goes, no header on FILES, and sent/waiting are
+icons (cloud / arrow).
+
+Patch cable (18 Nov, Jens picked it from three ideas): where the QR code
+goes when the web page is off, SETUP shows two sockets, WI-FI and DROPBOX,
+joined by an orange cable; an end hangs loose when that side is not
+connected, and a dot runs along it during an upload. Only the both-connected
+state has been seen on the device.
+
+SETUP reworked (18 Nov, agreed with Jens): the patch cable is gone (too
+skeuomorphic) and so is the "web page on/off" setting. The page is served
+only when there is something to do on it, with a QR code on SETUP: on the
+hotspot, while not linked to Dropbox (and a minute after linking), and after
+acting on the WI-FI item until backing out. Offline, that restarts the
+device into the hotspot (NVS `wifi` / `setup`, used once; the stored network
+is kept). Unlinking is acting on the DROPBOX item twice. SETUP is one list of
+three items, WI-FI, DROPBOX and INPUT GAIN, each showing its state; they are
+also the menu (Jens asked for status and menu to be merged). Wi-Fi and
+Dropbox each have a lamp as on TAPE (solid green / hollow orange). On TAPE
+the meter is in the right column under the gain (Jens, 18 Nov).
+Problems are shown on TAPE only by the struck-through icons in the top bar
+(Jens's choice). Seen on the device: the all-connected state and the menu;
+not the hotspot, unlinking or changing network.
+
+Threshold (18 Nov): the level that starts a take is now also an item on
+SETUP (Jens asked; earlier he wanted it in code only). Steps of 2, 3, 4, 6, 8
+and 12 % of full scale, shown in dB, kept in NVS (`sketchbox` / `loud`);
+`kLoudPercent` in config.h, now 4, is only the starting value. The input gain
+is still not remembered across restarts.
+
+Colours (18 Nov): Jens tried a cool red in place of the orange, preferred
+the orange, and asked for a picker: COLOR on SETUP steps through six accent
+colours (`kAccents` in ui.cpp, orange first), kept in NVS (`sketchbox` /
+`colour`). The lamps beside WI-FI and DROPBOX on SETUP are gone (Jens); the
+lamp on TAPE stays.
+
+SETUP layout (18 Nov, Jens): five rows, name on the left and state on the
+right (colour as swatches). The QR code no longer shares the screen: when
+there is one it takes the whole of SETUP, with a few words on what to do,
+shown on arriving at SETUP or on acting on the WI-FI or DROPBOX row; any
+press of the middle button puts it away (and ends a change of network).
+
+SETUP menu, third version (18 Nov, Jens): in the menu the middle label is
+the marked row's name. Pressing the middle button picks the row: the others
+dim and left and right change its value (gain and threshold stop at the
+ends; colour wraps). For WI-FI and DROPBOX left/right swap the value for
+CHANGE or UNLINK, which the next middle press carries out. Holding goes back
+one level; from a picked row that cancels, and the value returns to what it
+was when the row was picked. The middle label on TAPE is just "TAPE" (the button still arms
+and disarms) and on FILES "FILES 1/2".
+
+The middle label in the bottom bar has a border only inside the menu, a
+picked row or the code screen, meaning "hold to get out" (Jens, 18 Nov).
+
+Next, in order: more comments from Jens on the screens, if any. On the Fire, repeat the upload test alone
 and during a take. Since the audio driver's buffers were shrunk, a take on
 the Basic recorded with no dropped frames and a longest capture gap of 5 ms;
 nobody has yet listened to one.
@@ -226,6 +309,12 @@ linked from M5Stack's page) and confirmed by measurement, 17 Nov 2026:
   the flat input: the mono takes so far came from the good one.
 - The codec's input 2 is wired to the headphone output (R14, R15), not to a
   jack.
+
+Power button (17 Nov 2026): one short press of the red button turns the
+device on and off, set up as in m5drums (IP5306 register 0x01, bit 5 on,
+bit 7 off). The firmware cannot see the press, so switching off during a take
+leaves that take without its header. The Fire also has an IP5306 at 0x75
+(M5Stack's page); whether the same setting behaves the same there is untried.
 
 Idea for the Pi version, for later (Jens, 17 Nov 2026): its Dropbox linking
 could also leave out the redirect address and have the code pasted in, which

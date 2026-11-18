@@ -1,0 +1,720 @@
+#include "ui.h"
+
+#include <M5Unified.h>
+#include <Preferences.h>
+
+#include "dropsync.h"
+#include "takelist.h"
+
+namespace ui {
+
+namespace {
+
+auto& lcd = M5.Display;
+
+using Colour = uint16_t;  // RGB565
+constexpr Colour rgb(int r, int g, int b) {
+  return ((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3);
+}
+// White line drawing on black, with red, green, blue and one accent colour.
+constexpr Colour kBlack = 0;
+constexpr Colour kInk = rgb(240, 240, 230);
+constexpr Colour kDim = rgb(135, 135, 128);
+constexpr Colour kFaint = rgb(52, 52, 50);
+constexpr Colour kRed = rgb(255, 60, 48);
+// The accent, for markers and for things that need doing, is picked on the
+// SETUP screen from these and remembered.
+constexpr Colour kAccents[] = {
+    rgb(255, 122, 0),  // orange
+    rgb(236, 32, 76),  // a cool red
+    rgb(255, 90, 170), // pink
+    rgb(255, 210, 0),  // yellow
+    rgb(70, 220, 130), // green
+    rgb(70, 160, 255), // blue
+};
+constexpr int kAccentCount = sizeof(kAccents) / sizeof(kAccents[0]);
+int accentIndex = 0;
+Colour accent = kAccents[0];
+Preferences memory;  // "sketchbox", shared with the recorder: the key "colour"
+constexpr Colour kGreen = rgb(70, 220, 130);
+constexpr Colour kBlue = rgb(70, 160, 255);
+
+// The display is 320 x 240: a bar at the top (to kTopLine), a bar at the
+// bottom saying what the buttons do (from kBottomLine), the screen between.
+constexpr int kTopLine = 20;
+constexpr int kBottomLine = 220;
+
+enum Screen { kTape, kSetup, kFiles, kScreens };
+const char* const kNames[kScreens] = {"TAPE", "SETUP", "FILES"};
+enum Setting { kWifi, kDropbox, kInputGain, kTrigger, kColour, kSettings };
+
+int screen = kTape;
+bool fresh = true;  // the screen has just changed: draw all of it
+bool editing = false;  // SETUP: in the settings, where left and right are up and down
+int setting = 0;       // SETUP: which item the middle button acts on
+bool changingWifi = false;  // SETUP: the page is being served for a new network
+bool adjusting = false;     // SETUP: one item is picked; left and right change it
+bool other = false;         // SETUP: for Wi-Fi and Dropbox, "change" / "unlink" is chosen
+int accentBefore = 0;       // SETUP: the colour when the row was picked, for cancelling
+bool showCode = false;      // SETUP: the code to scan has the screen, if there is one
+int page = 0;               // FILES: which page of the list
+
+void smallText(int size, Colour colour, textdatum_t datum = top_left) {
+  lcd.setFont(&fonts::Font0);  // 6 x 8 a letter, times `size`
+  lcd.setTextSize(size);
+  lcd.setTextColor(colour, kBlack);
+  lcd.setTextDatum(datum);
+}
+
+// A place for a line of text that changes: drawn again only when it differs
+// from what is there, and padded so that it covers what was there.
+struct Field {
+  int16_t x, y, w;
+  uint8_t size;
+  bool right;  // aligned to the right edge
+  char last[34];
+  Colour colour;
+
+  void show(const char* text, Colour now, bool force) {
+    char cut[sizeof(last)];
+    size_t fits = min((int)sizeof(cut) - 1, w / (6 * size));
+    strlcpy(cut, text, fits + 1);
+    if (!force && now == colour && strcmp(cut, last) == 0) return;
+    strcpy(last, cut);
+    colour = now;
+    smallText(size, now, right ? top_right : top_left);
+    lcd.setTextPadding(w);
+    lcd.drawString(cut, right ? x + w : x, y);
+    lcd.setTextPadding(0);
+  }
+};
+
+void upperCase(char* text) {
+  for (; *text; ++text) *text = toupper(*text);
+}
+
+// ---- Top bar: which screen, Wi-Fi, Dropbox, battery ------------------------
+
+// The name of the screen that is showing.
+void drawName() {
+  lcd.fillRect(0, 2, 120, 16, kBlack);
+  lcd.fillRect(4, 3, strlen(kNames[screen]) * 6 + 8, 14, kInk);
+  lcd.setFont(&fonts::Font0);
+  lcd.setTextSize(1);
+  lcd.setTextDatum(top_left);
+  lcd.setTextColor(kBlack, kInk);
+  lcd.drawString(kNames[screen], 8, 6);
+}
+
+// The three icons sit 8 apart: cloud from 243, Wi-Fi from 267, battery from 290.
+void drawWifi(int state) {  // 0 offline, 1 to 4 bars, 10 hotspot
+  lcd.fillRect(265, 3, 20, 14, kBlack);
+  if (state == 10) {
+    smallText(1, accent);
+    lcd.drawString("AP", 269, 6);
+    return;
+  }
+  for (int i = 0; i < 4; ++i) {
+    int h = 3 + i * 3;
+    Colour colour = i < state ? kInk : kFaint;
+    lcd.fillRect(267 + i * 4, 16 - h, 3, h, colour);
+  }
+  if (state == 0) lcd.drawLine(266, 15, 282, 4, kRed);
+}
+
+// A cloud 17 wide and 12 high, for Dropbox.
+void cloudShape(int x, int y, Colour colour) {
+  lcd.fillRoundRect(x, y + 6, 17, 6, 3, colour);
+  lcd.fillCircle(x + 5, y + 6, 3, colour);
+  lcd.fillCircle(x + 11, y + 5, 4, colour);
+}
+
+void drawCloud(int state) {  // 0 not linked, 1 linked, 2 sending
+  Colour colour = state == 2 ? kBlue : state == 1 ? kInk : kFaint;
+  lcd.fillRect(241, 3, 20, 14, kBlack);
+  cloudShape(243, 4, colour);
+  if (state == 0) lcd.drawLine(243, 16, 259, 4, kRed);
+}
+
+void drawBattery(int quarters, bool charging) {
+  Colour colour = charging ? kGreen : quarters <= 1 ? kRed : kInk;
+  lcd.fillRect(288, 3, 28, 14, kBlack);
+  lcd.drawRect(290, 5, 22, 11, kDim);
+  lcd.fillRect(312, 8, 2, 5, kDim);
+  for (int i = 0; i < quarters; ++i) lcd.fillRect(292 + i * 5, 7, 3, 7, colour);
+}
+
+void drawTop(bool all) {
+  static int lastScreen = -1, lastWifi = -1, lastCloud = -1, lastBattery = -1;
+  static Field sending = {196, 6, 40, 1, true};
+  static uint32_t checkedAt = 0, batteryAt = 0;
+  static int battery = 0;
+  if (all) {
+    lcd.fillRect(0, 0, 320, kTopLine, kBlack);
+    lcd.drawFastHLine(0, kTopLine, 320, kFaint);
+    lastScreen = lastWifi = lastCloud = lastBattery = -1;
+  }
+  if (screen != lastScreen) {
+    lastScreen = screen;
+    drawName();
+  }
+  uint32_t now = millis();
+  if (!all && now - checkedAt < 500) return;
+  checkedAt = now;
+
+  int signal = dropsync::signal();
+  int wifi = dropsync::setupMode() ? 10
+             : !dropsync::online() ? 0
+             : signal > -55 ? 4 : signal > -67 ? 3 : signal > -78 ? 2 : 1;
+  if (wifi != lastWifi) drawWifi(lastWifi = wifi);
+
+  int percent = dropsync::percent();
+  int cloud = !dropsync::linked() ? 0 : percent >= 0 ? 2 : 1;
+  if (cloud != lastCloud) drawCloud(lastCloud = cloud);
+  char text[8] = "";
+  if (percent >= 0) snprintf(text, sizeof(text), "%d%%", percent);
+  sending.show(text, kBlue, all);
+
+  // The power chip only reports the level in quarters, over I2C: not often.
+  if (all || now - batteryAt > 5000) {
+    batteryAt = now;
+    battery = constrain((M5.Power.getBatteryLevel() + 12) / 25, 0, 4) * 2 + (M5.Power.isCharging() ? 1 : 0);
+  }
+  if (battery != lastBattery) {
+    lastBattery = battery;
+    drawBattery(battery / 2, battery & 1);
+  }
+}
+
+// ---- Bottom bar: what the three buttons do ---------------------------------
+
+// `left` and `right` default to the names of the screens on either side.
+// The middle label has a border only when holding the middle button leads
+// back out of where you are (`inside`).
+void drawBottom(const char* action, bool all, const char* left = nullptr, const char* right = nullptr,
+                bool inside = false) {
+  static char last[40] = "";
+  char now[sizeof(last)];
+  snprintf(now, sizeof(now), "%s|%s|%s|%d", action, left ? left : "", right ? right : "", inside);
+  if (!all && strcmp(now, last) == 0) return;
+  strcpy(last, now);
+  lcd.fillRect(0, kBottomLine, 320, 240 - kBottomLine, kBlack);
+  lcd.drawFastHLine(0, kBottomLine, 320, kFaint);
+  char text[12];
+  smallText(1, kDim, top_center);
+  snprintf(text, sizeof(text), "< %s", kNames[(screen + kScreens - 1) % kScreens]);
+  lcd.drawString(left ? left : text, 65, 227);
+  snprintf(text, sizeof(text), "%s >", kNames[(screen + 1) % kScreens]);
+  lcd.drawString(right ? right : text, 255, 227);
+  if (inside) lcd.drawRoundRect(108, 223, 104, 15, 4, kDim);
+  smallText(1, kInk, top_center);
+  lcd.drawString(action, 160, 227);
+}
+
+// ---- TAPE ------------------------------------------------------------------
+
+// The cassette is drawn large and pokes in from the left edge: only its right
+// half, with one reel, is on the screen. The rest of the screen is readout.
+constexpr int kReelX = 46, kReelY = 114;
+
+void drawTeeth(float angle, Colour colour) {
+  for (int i = 0; i < 3; ++i) {
+    float a = angle + i * 2.0944f;
+    float c = cosf(a), s = sinf(a);
+    lcd.drawLine(kReelX + lroundf(c * 5), kReelY + lroundf(s * 5), kReelX + lroundf(c * 10),
+                 kReelY + lroundf(s * 10), colour);
+  }
+}
+
+// Everything about the cassette but the reel's teeth, which turn. Shapes that
+// start left of the screen are simply cut off there.
+void drawCassette() {
+  lcd.drawRoundRect(-150, 45, 300, 150, 10, kInk);
+  lcd.drawRoundRect(-136, 55, 272, 100, 5, kDim);  // the label
+  lcd.fillRect(0, 75, 135, 3, accent);
+  smallText(1, kDim);
+  lcd.drawString("44.1", 96, 104);
+  lcd.drawString("MONO", 96, 116);
+  // The window, with the tape wound on the reel.
+  lcd.fillCircle(kReelX, kReelY, 22, kFaint);
+  lcd.drawCircle(kReelX, kReelY, 22, kDim);
+  lcd.fillCircle(kReelX, kReelY, 13, kBlack);
+  lcd.drawCircle(kReelX, kReelY, 13, kInk);
+  lcd.drawRoundRect(-80, 87, 160, 54, 6, kInk);
+  // The opening for the heads, along the bottom edge.
+  lcd.drawFastHLine(0, 167, 78, kInk);
+  lcd.drawLine(78, 167, 90, 194, kInk);
+  lcd.drawCircle(56, 181, 4, kDim);
+  lcd.drawRect(-10, 175, 26, 11, kDim);
+  lcd.drawCircle(139, 54, 2, kDim);
+  lcd.drawCircle(139, 185, 2, kDim);
+}
+
+constexpr int kSegments = 19;
+constexpr int kMeterX = 162, kMeterY = 157, kMeterH = 12;
+constexpr float kMeterFloorDb = -60.0f;
+
+// How many of the meter's segments a level lights.
+int segments(int level) {
+  if (level <= 0) return 0;
+  float db = 20.0f * log10f(level / 32768.0f);
+  return constrain((int)lroundf((db - kMeterFloorDb) / -kMeterFloorDb * kSegments), 0, kSegments);
+}
+
+void drawSegment(int i, bool lit, bool clipped) {
+  // The accent colour from -12 dB, red from -3 dB.
+  Colour colour = !lit ? kFaint : i >= 18 ? kRed : i >= 15 ? accent : kInk;
+  if (clipped && i == kSegments - 1) colour = kRed;
+  lcd.fillRect(kMeterX + i * 8, kMeterY, 6, kMeterH, colour);
+}
+
+void drawMeter(int level, bool clipped, bool all) {
+  static int lastLit = 0;
+  static bool lastClipped = false;
+  int lit = segments(level);
+  if (all) {
+    for (int i = 0; i < kSegments; ++i) drawSegment(i, i < lit, clipped);
+  } else {
+    for (int i = min(lit, lastLit); i < max(lit, lastLit); ++i) drawSegment(i, i < lit, clipped);
+    if (clipped != lastClipped) drawSegment(kSegments - 1, lit == kSegments, clipped);
+  }
+  lastLit = lit;
+  lastClipped = clipped;
+}
+
+void drawTape(const Recorder& r) {
+  static Field takeName = {44, 62, 84, 1, true};
+  static Field stateName = {186, 49, 126, 2, false};
+  static Field settings = {162, 137, 150, 1, false};
+  static Field notice = {162, 179, 156, 1, false};
+  static int lastState = -1, lastDot = -1;
+  static uint32_t lastSeconds = ~0u, turnedAt = 0, meterAt = 0;
+  static float angle = 0;
+
+  bool recording = r.state == Recorder::kRecording;
+  uint32_t seconds = recording ? min(r.seconds, 5999u) : 0;
+  uint32_t now = millis();
+
+  if (fresh) {
+    drawCassette();
+    drawTeeth(angle, kInk);
+    // A mark above the meter at the level that starts a take.
+    int x = kMeterX + segments(r.threshold) * 8 - 1;
+    lcd.fillTriangle(x - 3, kMeterY - 7, x + 3, kMeterY - 7, x, kMeterY - 3, kBlue);
+  } else if (recording && now - turnedAt >= 90) {
+    turnedAt = now;
+    drawTeeth(angle, kBlack);
+    angle += 0.3f;
+    if (angle > 6.2832f) angle -= 6.2832f;
+    drawTeeth(angle, kInk);
+  }
+
+  char text[40];
+  snprintf(text, sizeof(text), "TAKE %03d", r.takeNumber);
+  takeName.show(text, kInk, fresh);
+
+  // A lamp and a word: red and blinking while recording, green when a sound
+  // will start a take, hollow when not armed.
+  bool stateChanged = fresh || r.state != lastState;
+  Colour stateColour = !r.cardReady ? kRed : recording ? kRed : r.state == Recorder::kReady ? kGreen : kDim;
+  const char* word = !r.cardReady ? "NO CARD" : recording ? "REC" : r.state == Recorder::kReady ? "READY" : "OFF";
+  stateName.show(word, stateColour, fresh);
+  int dot = r.state == Recorder::kOff || !r.cardReady ? 0 : recording && now % 1000 >= 500 ? 1 : 2;
+  if (stateChanged || dot != lastDot) {
+    lastDot = dot;
+    lcd.fillRect(162, 49, 16, 16, kBlack);
+    if (dot == 2) {
+      lcd.fillCircle(169, 56, 5, stateColour);
+    } else if (dot == 0) {
+      lcd.drawCircle(169, 56, 5, stateColour);
+    }
+  }
+
+  if (stateChanged || seconds != lastSeconds) {
+    lastSeconds = seconds;
+    snprintf(text, sizeof(text), "%02u:%02u", (unsigned)(seconds / 60), (unsigned)(seconds % 60));
+    lcd.setFont(&fonts::Font7);  // seven-segment digits, 48 high
+    lcd.setTextSize(1);
+    lcd.setTextDatum(top_left);
+    lcd.setTextColor(recording ? kInk : kDim, kBlack);
+    lcd.drawString(text, 160, 77);
+  }
+  lastState = r.state;
+
+  snprintf(text, sizeof(text), "GAIN %s%d dB", r.gainDb ? "+" : "", r.gainDb);
+  settings.show(text, kDim, fresh);
+  strlcpy(text, r.notice, sizeof(text));
+  upperCase(text);
+  notice.show(text, accent, fresh);
+
+  if (fresh || now - meterAt >= 40) {
+    meterAt = now;
+    drawMeter(r.level, r.clipped, fresh);
+  }
+  drawBottom("TAPE", fresh);
+}
+
+// ---- SETUP -----------------------------------------------------------------
+
+// Five items, one to a row, name on the left and state on the right: Wi-Fi,
+// Dropbox, the input gain, the level that starts a take and the accent
+// colour. In the menu (middle button) one row has a bar beside it; the
+// middle button picks it, the other rows go dim and left and right change
+// its value. For Wi-Fi and Dropbox the value to change to is CHANGE or
+// UNLINK, which takes effect when the middle button is pressed again.
+// Holding the middle button instead cancels: the value goes back.
+//
+// The device's web page is served only while there is something to do on it:
+// on the setup hotspot, while not linked to Dropbox, and when a change of
+// network was asked for. A code to scan for it then takes the whole screen,
+// until the middle button puts it away.
+constexpr int kItemX = 10;
+constexpr int kItemY[kSettings] = {30, 68, 106, 144, 182};  // evenly spaced
+
+// What there is to scan just now, empty if nothing: the page's address, or on
+// the hotspot the details for joining it (the phone then opens the page).
+void scanCode(char* code, size_t size) {
+  code[0] = 0;
+  const char* address = dropsync::address();
+  bool wanted = dropsync::setupMode() || changingWifi || !dropsync::linked();  // not just lingering after linking
+  if (!wanted || !dropsync::pageShown() || !address[0]) return;
+  if (dropsync::setupMode()) {
+    snprintf(code, size, "WIFI:T:nopass;S:%s;;", dropsync::networkName());
+  } else {
+    snprintf(code, size, "http://%s", address);
+  }
+}
+
+void drawCode(const char* code, bool all) {
+  static char last[72] = "";
+  if (!all && strcmp(code, last) == 0) return;
+  strlcpy(last, code, sizeof(last));
+  lcd.fillRect(0, kTopLine + 1, 320, kBottomLine - kTopLine - 1, kBlack);
+  lcd.qrcode(code, 12, 36, 168);
+  const char* title[2];
+  const char* lines[5] = {"", "", "", "", ""};
+  if (dropsync::setupMode()) {
+    title[0] = "SET UP";
+    title[1] = "WI-FI";
+    lines[0] = "SCAN TO JOIN THE";
+    lines[1] = "DEVICE'S HOTSPOT,";
+    lines[2] = "THEN ENTER YOUR";
+    lines[3] = "NETWORK.";
+    lines[4] = dropsync::networkName();
+  } else if (!dropsync::linked()) {
+    title[0] = "LINK";
+    title[1] = "DROPBOX";
+    lines[0] = "SCAN, ALLOW ACCESS,";
+    lines[1] = "AND PASTE IN THE";
+    lines[2] = "CODE DROPBOX SHOWS.";
+    lines[4] = dropsync::address();
+  } else {
+    title[0] = "CHANGE";
+    title[1] = "WI-FI";
+    lines[0] = "SCAN AND ENTER THE";
+    lines[1] = "NEW NETWORK.";
+    lines[4] = dropsync::address();
+  }
+  smallText(2, accent);
+  lcd.drawString(title[0], 194, 40);
+  lcd.drawString(title[1], 194, 60);
+  for (int i = 0; i < 5; ++i) {
+    smallText(1, i == 4 ? kInk : kDim);
+    lcd.drawString(lines[i], 194, 92 + i * 12 + (i == 4 ? 8 : 0));
+  }
+}
+
+void drawSetup(const Recorder& r) {
+  static Field states[kSettings], notes[2];
+  static const char* const kItemNames[kSettings] = {"WI-FI", "DROPBOX", "INPUT GAIN", "THRESHOLD", "COLOR"};
+  static int lastMarked = -2, lastView = -1;  // (the bottom bar redraws itself when its words change)
+  if (states[0].w == 0) {
+    for (int i = 0; i < kSettings; ++i) {
+      states[i] = {140, (int16_t)kItemY[i], 172, 2, true};
+      if (i < 2) notes[i] = {kItemX, (int16_t)(kItemY[i] + 20), 302, 1, false};
+    }
+  }
+
+  char code[72];
+  scanCode(code, sizeof(code));
+  if (!code[0]) showCode = false;  // the job is done, or there is no address yet
+  bool all = fresh || lastView != showCode;
+  lastView = showCode;
+  if (showCode) {
+    drawCode(code, all);
+    drawBottom("BACK", all, nullptr, nullptr, true);
+    return;
+  }
+  if (all && !fresh) lcd.fillRect(0, kTopLine + 1, 320, kBottomLine - kTopLine - 1, kBlack);
+
+  bool hotspot = dropsync::setupMode(), online = dropsync::online(), linked = dropsync::linked();
+
+  // Everything about the rows that depends on where in the menu we are.
+  int marked = !editing ? -1 : setting + (adjusting ? kSettings : 0);
+  bool rows = all || marked != lastMarked;
+  lastMarked = marked;
+  auto dim = [](int i) { return adjusting && i != setting; };
+  auto tint = [&](int i, Colour normal) -> Colour {
+    return dim(i) ? kFaint : adjusting ? accent : normal;
+  };
+  if (rows) {
+    for (int i = 0; i < kSettings; ++i) {
+      lcd.fillRect(0, kItemY[i] - 2, 3, 20, editing && i == setting ? accent : kBlack);
+      smallText(2, dim(i) ? kFaint : editing && i == setting ? kInk : kDim);
+      lcd.drawString(kItemNames[i], kItemX, kItemY[i]);
+    }
+  }
+
+  // States that need something done are in the accent colour.
+  char text[40];
+  if (adjusting && setting == kWifi && other) {
+    states[kWifi].show("CHANGE", accent, rows);
+  } else if (hotspot || !dropsync::networkName()[0]) {
+    states[kWifi].show("NOT SET UP", tint(kWifi, accent), rows);
+  } else {
+    states[kWifi].show(dropsync::networkName(), tint(kWifi, kInk), rows);
+  }
+  notes[kWifi].show(!hotspot && !online ? "RECONNECTING" : "", dim(kWifi) ? kFaint : accent, rows);
+
+  int percent = dropsync::percent();
+  if (adjusting && setting == kDropbox && other) {
+    states[kDropbox].show("UNLINK", accent, rows);
+  } else if (percent >= 0) {
+    snprintf(text, sizeof(text), "SENDING %d%%", percent);
+    states[kDropbox].show(text, tint(kDropbox, kBlue), rows);
+  } else if (linked) {
+    states[kDropbox].show("LINKED", tint(kDropbox, kInk), rows);
+  } else {
+    states[kDropbox].show("NOT LINKED", tint(kDropbox, accent), rows);
+  }
+  strlcpy(text, linked ? dropsync::status() : "", sizeof(text));
+  upperCase(text);
+  notes[kDropbox].show(text, dim(kDropbox) ? kFaint : kDim, rows);
+
+  snprintf(text, sizeof(text), "%s%d dB", r.gainDb ? "+" : "", r.gainDb);
+  states[kInputGain].show(text, tint(kInputGain, kInk), rows);
+  // The level that starts a take, in dB below full scale.
+  snprintf(text, sizeof(text), "%d dB", (int)lroundf(20.0f * log10f(max(r.threshold, 1) / 32768.0f)));
+  states[kTrigger].show(text, tint(kTrigger, kInk), rows);
+  // The colours to pick from, as swatches, with a small line under the one
+  // in use (a frame round it looked like the menu's own marker). Dimmed,
+  // they are outlines.
+  if (rows) {
+    lcd.fillRect(180, kItemY[kColour], 140, 20, kBlack);
+    for (int i = 0; i < kAccentCount; ++i) {
+      int x = 312 - (kAccentCount - i) * 22 + 8, y = kItemY[kColour] + 1;
+      if (dim(kColour)) {
+        lcd.drawRect(x, y, 14, 14, kFaint);
+      } else {
+        lcd.fillRect(x, y, 14, 14, kAccents[i]);
+        if (i == accentIndex) lcd.fillRect(x, y + 17, 14, 2, adjusting ? kInk : kDim);
+      }
+    }
+  }
+
+  // The middle label says where you are; the side ones what they do there.
+  if (adjusting) {
+    bool amount = setting == kInputGain || setting == kTrigger;
+    drawBottom(kItemNames[setting], all, amount ? "-" : "<", amount ? "+" : ">", true);
+  } else if (editing) {
+    drawBottom(kItemNames[setting], all, "UP", "DOWN", true);
+  } else {
+    drawBottom("SETUP", all);
+  }
+}
+
+// ---- FILES -----------------------------------------------------------------
+
+constexpr int kRows = 8;
+
+void drawFiles(const Recorder&) {
+  static uint32_t lastVersion = ~0u;
+  static int lastPage = -1;
+
+  int pages = max(1, (takelist::count() + kRows - 1) / kRows);
+  if (page >= pages) page = 0;
+  char text[24];
+  if (pages > 1) {
+    snprintf(text, sizeof(text), "FILES %d/%d", page + 1, pages);
+  } else {
+    strcpy(text, "FILES");
+  }
+  drawBottom(text, fresh);
+  if (!fresh && lastVersion == takelist::version() && lastPage == page) return;
+  lastVersion = takelist::version();
+  lastPage = page;
+
+  for (int row = 0; row < kRows; ++row) {
+    int y = 24 + row * 24;
+    int index = page * kRows + row;
+    lcd.fillRect(0, y, 320, 24, kBlack);
+    if (index >= takelist::count()) {
+      if (index == 0) {
+        smallText(1, kDim);
+        lcd.drawString(takelist::version() == 0 ? "READING THE CARD..." : "NO TAKES ON THE CARD", 8, y + 8);
+      }
+      continue;
+    }
+    const takelist::Take& take = takelist::at(index);
+    snprintf(text, sizeof(text), "TAKE %03d", take.number);
+    smallText(2, kInk);
+    lcd.drawString(text, 8, y + 4);
+    // 16-bit mono at 44.1 kHz after a 44-byte header.
+    uint32_t seconds = (take.bytes - 44) / 88200;
+    snprintf(text, sizeof(text), "%u:%02u", (unsigned)(seconds / 60), (unsigned)(seconds % 60));
+    smallText(2, kDim, top_right);
+    lcd.drawString(text, 270, y + 4);
+    // In Dropbox: a cloud. Still waiting to go: an arrow.
+    if (take.sent) {
+      cloudShape(294, y + 5, kDim);
+    } else {
+      lcd.fillTriangle(296, y + 11, 302, y + 5, 308, y + 11, accent);
+      lcd.fillRect(300, y + 11, 5, 6, accent);
+    }
+    lcd.drawFastHLine(8, y + 23, 304, kFaint);
+  }
+}
+
+}  // namespace
+
+void begin() {
+  memory.begin("sketchbox");
+  accentIndex = constrain(memory.getInt("colour", 0), 0, kAccentCount - 1);
+  accent = kAccents[accentIndex];
+  lcd.fillScreen(kBlack);
+  lcd.setTextWrap(false);
+  fresh = true;
+}
+
+// SETUP, with an item picked: left (-1) or right (+1).
+Action adjust(int step) {
+  switch (setting) {
+    case kInputGain:
+      return step < 0 ? kGainDown : kGainUp;
+    case kTrigger:
+      return step < 0 ? kThresholdDown : kThresholdUp;
+    case kColour:
+      accentIndex = (accentIndex + kAccentCount + step) % kAccentCount;
+      accent = kAccents[accentIndex];
+      memory.putInt("colour", accentIndex);
+      fresh = true;  // it is all over the screen
+      return kNothing;
+    default:
+      other = !other;  // Wi-Fi and Dropbox: as it is, or change / unlink
+      return kNothing;
+  }
+}
+
+Action press(int button, bool held) {
+  if (button != 1) {
+    if (held) return kNothing;
+    int step = button == 0 ? -1 : 1;
+    if (screen == kSetup && adjusting) return adjust(step);
+    if (screen == kSetup && editing) {
+      setting = (setting + kSettings + step) % kSettings;
+      return kNothing;
+    }
+    screen = (screen + kScreens + step) % kScreens;
+    fresh = true;
+    // Coming to SETUP with something to scan: show it straight away.
+    showCode = screen == kSetup;
+    return kNothing;
+  }
+  switch (screen) {
+    case kTape:
+      return held ? kNothing : kArm;
+    case kSetup:
+      // Any press puts the code to scan away, and ends a change of network.
+      if (showCode) {
+        showCode = false;
+        if (changingWifi) {
+          changingWifi = false;
+          dropsync::showPage(false);
+        }
+        return kNothing;
+      }
+      // Holding goes back one level. From a picked item that cancels: its
+      // value goes back to what it was. From the menu it leaves the menu.
+      if (held) {
+        if (!adjusting) {
+          editing = false;
+          return kNothing;
+        }
+        adjusting = other = false;
+        if (accentIndex != accentBefore) {
+          accentIndex = accentBefore;
+          accent = kAccents[accentIndex];
+          memory.putInt("colour", accentIndex);
+          fresh = true;
+        }
+        return kRestore;
+      }
+      if (!editing) {
+        editing = true;
+        return kNothing;
+      }
+      if (!adjusting) {
+        // Where the only thing to do is on the web page, straight to its code.
+        if (setting == kWifi ? dropsync::setupMode() : setting == kDropbox && !dropsync::linked()) {
+          showCode = true;
+          return kNothing;
+        }
+        adjusting = true;
+        other = false;
+        accentBefore = accentIndex;
+        return kRemember;
+      }
+      // A second press settles it. The amounts and the colour have already
+      // taken effect; CHANGE and UNLINK do now.
+      adjusting = false;
+      if (other) {
+        other = false;
+        if (setting == kWifi) {
+          // On the network this serves the page; off it, it restarts the
+          // device into its hotspot.
+          changingWifi = true;
+          dropsync::changeWifi();
+        } else {
+          dropsync::unlink();
+        }
+        showCode = true;
+      }
+      return kNothing;
+    default:
+      if (!held) ++page;
+      return kNothing;
+  }
+}
+
+Action buttons() {
+  if (M5.BtnA.wasPressed()) return press(0, false);
+  if (M5.BtnC.wasPressed()) return press(2, false);
+  // Where holding the middle button means something, a press only counts
+  // once the button is let go.
+  if (screen == kSetup) {
+    if (M5.BtnB.wasHold()) return press(1, true);
+    return M5.BtnB.wasClicked() ? press(1, false) : kNothing;
+  }
+  return M5.BtnB.wasPressed() ? press(1, false) : kNothing;
+}
+
+void draw(const Recorder& recorder) {
+  static bool started = false;
+  takelist::service(screen == kFiles);
+  if (fresh) lcd.fillRect(0, kTopLine + 1, 320, kBottomLine - kTopLine - 1, kBlack);
+  drawTop(!started);
+  started = true;
+  switch (screen) {
+    case kTape:
+      drawTape(recorder);
+      break;
+    case kSetup:
+      drawSetup(recorder);
+      break;
+    default:
+      drawFiles(recorder);
+  }
+  fresh = false;
+}
+
+}  // namespace ui

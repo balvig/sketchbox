@@ -19,8 +19,10 @@ constexpr char kDropboxAppKey[] = "itcb22kycicimai";
 // ---- When a take starts and ends ----
 // The level and the silence are the Pi version's (SoX: silence 1 0.1 3% 1 3.0 3%).
 
-// How loud counts as sound, in percent of full scale. 3 % is about -30 dB.
-constexpr int kLoudPercent = 3;
+// How loud counts as sound, in percent of full scale, until it is changed on
+// the device's SETUP screen (which then remembers it). 4 % is about -28 dB.
+// (The Pi version uses 3 %; Jens asked for a little more here, 18 Nov 2026.)
+constexpr int kLoudPercent = 4;
 // This much quiet ends a take.
 constexpr uint32_t kSilenceMs = 3000;
 // Quiet left at the end of the file after the last sound.

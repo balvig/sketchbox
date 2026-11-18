@@ -1,0 +1,54 @@
+// The screen and the three buttons.
+//
+// Three screens: TAPE (the recorder), SETUP (Wi-Fi, Dropbox and settings) and
+// FILES (the takes on the card). The left and right buttons go to the screen
+// before and after; the middle button acts on the screen that is showing. On
+// SETUP it goes into the settings: left and right then move up and down, the
+// middle button changes the marked setting, and holding it comes back out. A
+// bar along the top always shows Wi-Fi, Dropbox and battery.
+//
+// Everything is drawn straight to the display, and only what has changed:
+// there is no memory for an off-screen copy on a core without PSRAM.
+#pragma once
+#include <stdint.h>
+
+namespace ui {
+
+// What a button press asks of the recorder.
+enum Action {
+  kNothing,
+  kArm,
+  kGainUp,
+  kGainDown,
+  kThresholdUp,
+  kThresholdDown,
+  kRemember,  // a setting is about to be changed: note the gain and threshold
+  kRestore,   // the change was cancelled: put them back as noted
+};
+
+// What the recorder is doing, as the screens show it.
+struct Recorder {
+  enum State { kOff, kReady, kRecording } state;
+  bool cardReady;
+  int takeNumber;      // of the take being recorded, or the next one
+  uint32_t seconds;    // length of the take being recorded
+  int level;           // input peak, 0 to 32767
+  bool clipped;
+  int threshold;       // the level that starts a take, same scale
+  int gainDb;
+  const char* notice;  // the last thing that happened, may be empty
+};
+
+void begin();
+
+// Call after M5.update(). Switches screens by itself.
+Action buttons();
+
+// The same, for a press that did not come from M5.update(): button 0, 1 or 2,
+// pressed briefly or held.
+Action press(int button, bool held);
+
+// Call on every pass of the main loop.
+void draw(const Recorder& recorder);
+
+}  // namespace ui

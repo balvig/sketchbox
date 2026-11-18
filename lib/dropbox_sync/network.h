@@ -44,6 +44,11 @@ String storedName();
 // Stores a network's name and password. The caller restarts the device.
 void save(const String& name, const String& password);
 
+// Makes the next start open the hotspot although a network is stored, for
+// changing it while that network is out of reach. The caller restarts the
+// device. Nothing stored is lost: a restart without saving joins it again.
+void setupNextStart();
+
 // Main loop: answers the name lookups that make phones open the setup page.
 void service();
 

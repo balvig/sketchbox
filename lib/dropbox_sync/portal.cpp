@@ -9,8 +9,9 @@ namespace portal {
 
 namespace {
 
-WebServer server(80);
-bool started = false;
+// Exists only while the page is served, so that it costs no memory otherwise.
+WebServer* server = nullptr;
+bool wanted = false;
 bool restart = false;
 
 const char kHead[] PROGMEM =
@@ -45,7 +46,7 @@ void showPage() {
   if (net::setupMode()) {
     page += F("<p><b>Not on Wi-Fi yet.</b> Recording works meanwhile; uploading needs a network.</p>");
     page += wifiForm();
-    server.send(200, "text/html", page);
+    server->send(200, "text/html", page);
     return;
   }
   page += F("<p><b>");
@@ -64,53 +65,79 @@ void showPage() {
               "<input name=code autocomplete=off required><button>Link</button></form></li></ol>");
   }
   page += F("<p><a href=/wifi>Change Wi-Fi network</a></p>");
-  server.send(200, "text/html", page);
+  server->send(200, "text/html", page);
 }
 
 void backToPage() {
-  server.sendHeader("Location", String("http://") + net::address() + "/");
-  server.send(303);
+  server->sendHeader("Location", String("http://") + net::address() + "/");
+  server->send(303);
+}
+
+void openPage() {
+  server = new WebServer(80);
+  server->on("/", HTTP_GET, showPage);
+  server->on("/wifi", HTTP_GET, [] { server->send(200, "text/html", head() + wifiForm()); });
+  server->on("/wifi", HTTP_POST, [] {
+    net::save(server->arg("name"), server->arg("password"));
+    server->send(200, "text/html",
+                 head() + F("<p>Saved. The device is restarting and will join that "
+                            "network.</p>"));
+    restart = true;
+  });
+  server->on("/link", HTTP_POST, [] {
+    dropbox::submitCode(server->arg("code"));
+    // The exchange takes a few seconds in the network task: show progress.
+    server->send(200, "text/html",
+                 head() + F("<meta http-equiv=refresh content='8;url=/'>Linking, one moment..."));
+  });
+  server->on("/unlink", HTTP_POST, [] {
+    dropbox::unlink();
+    backToPage();
+  });
+  // In setup mode every address leads here, so that a phone joining the
+  // hotspot opens the page by itself.
+  server->onNotFound([] {
+    if (net::setupMode()) {
+      backToPage();
+    } else {
+      server->send(404, "text/plain", "Not found");
+    }
+  });
+  server->begin();
+  Serial.printf("portal: open at http://%s\n", net::address().c_str());
+}
+
+void closePage() {
+  server->stop();
+  delete server;
+  server = nullptr;
+  Serial.println("portal: closed");
 }
 
 }  // namespace
 
+void show(bool on) { wanted = on; }
+
+bool shown() {
+  // Needed for linking; and for a minute after, so that the browser's "linked"
+  // page still loads.
+  static uint32_t neededAt = 0;
+  static bool needed = false;
+  if (dropbox::configured() && !dropbox::linked()) {
+    needed = true;
+    neededAt = millis();
+  } else if (needed && millis() - neededAt > 60000) {
+    needed = false;
+  }
+  return wanted || needed || net::setupMode();
+}
+
 void handle() {
   net::service();
-  if (!started) {
-    if (net::address().isEmpty()) return;
-    server.on("/", HTTP_GET, showPage);
-    server.on("/wifi", HTTP_GET, [] { server.send(200, "text/html", head() + wifiForm()); });
-    server.on("/wifi", HTTP_POST, [] {
-      net::save(server.arg("name"), server.arg("password"));
-      server.send(200, "text/html",
-                  head() + F("<p>Saved. The device is restarting and will join that "
-                                           "network. Its new address is shown on its screen.</p>"));
-      restart = true;
-    });
-    server.on("/link", HTTP_POST, [] {
-      dropbox::submitCode(server.arg("code"));
-      // The exchange takes a few seconds in the network task: show progress.
-      server.send(200, "text/html",
-                  head() + F("<meta http-equiv=refresh content='8;url=/'>Linking, one moment..."));
-    });
-    server.on("/unlink", HTTP_POST, [] {
-      dropbox::unlink();
-      backToPage();
-    });
-    // In setup mode every address leads here, so that a phone joining the
-    // hotspot opens the page by itself.
-    server.onNotFound([] {
-      if (net::setupMode()) {
-        backToPage();
-      } else {
-        server.send(404, "text/plain", "Not found");
-      }
-    });
-    server.begin();
-    started = true;
-    Serial.printf("portal: http://%s\n", net::address().c_str());
-  }
-  server.handleClient();
+  bool serve = shown() && !net::address().isEmpty();
+  if (serve && !server) openPage();
+  if (!serve && server) closePage();
+  if (server) server->handleClient();
 }
 
 bool restartWanted() { return restart; }
