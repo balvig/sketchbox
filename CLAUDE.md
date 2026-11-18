@@ -307,6 +307,52 @@ tested, by choice: drawing, the meter, Dropbox, the take list. The SETUP
 menu would be worth it but is mixed in with drawing and needs separating
 first.
 
+Wi-Fi row and hotspot (18 Nov, after Jens picked WI-FI while it was
+reconnecting and the device restarted, which looked like a crash): asking
+for Wi-Fi while offline no longer restarts the device. The network task
+opens the hotspot itself (`net::openSetup`; a few seconds, during which the
+code screen says ONE MOMENT), and backing out of the code screen closes it
+and goes back to the stored network (`net::closeSetup`). The NVS flag `wifi`
+/ `setup` is gone. The row reads RECONNECTING (nothing under it: Jens
+wanted no small line there) while a stored network is being tried, and DISCONNECTED on the
+hotspot or with no network stored ("NOT SET UP" before). The top bar shows
+the struck-through Wi-Fi icon on the hotspot too, no "AP" (Jens). Builds
+for both cores and flashed to the Basic; not yet seen working on the device.
+
+Simulator (18 Nov 2026, Jens asked for a quicker way to work on the
+screens than flashing): `pio run -e sim` builds the real `src/ui.cpp` and
+the real display library (M5GFX, which can draw into an SDL2 window) for
+the Mac, with made-up Wi-Fi, Dropbox, card and recorder behind them
+(`sim/sim_main.cpp`; stand-ins for M5Unified, Arduino and Preferences in
+`sim/shim`). `.pio/build/sim/program` opens a window (arrow keys are the
+buttons; letter keys change the made-up state, listed at the top of
+sim_main.cpp); `.pio/build/sim/program shots` writes every scene in
+`kScenes` to `sim/shots/*.png` in about 20 s, each from a fresh start. Use
+this for layout work, and add a scene for each new state. The pictures
+matched the device's own screenshots where compared. It shows nothing
+about the real panel's colours, the buttons' feel, or the real network and
+card code: those still need the device. The SDL2 paths in platformio.ini
+are for Homebrew on Apple silicon. If a function is added to dropsync.h or
+takelist.h and used by ui.cpp, it needs a made-up version in sim_main.cpp.
+
+No small lines under the WI-FI and DROPBOX rows on SETUP any more (Jens,
+18 Nov): the last upload's outcome ("Sent take011.wav", or an error) is
+shown only as the notice on TAPE. The DROPBOX row says only LINKED or NOT
+LINKED, never "SENDING n%". Later the same day the cloud in the top bar
+stopped turning blue with a percentage too (Jens): an upload shows as the
+notice on TAPE, "SENDING TAKE011 35%", and as arrows on FILES. The upload
+speed is no longer shown anywhere (it is still in the serial log).
+
+Pictures keep themselves up to date (18 Nov 2026, Jens asked): every build
+of the simulator (`pio run -e sim`) runs `sim/after_build.py`, which takes
+all the pictures again and writes `sim/shots/index.html`, one page with all
+of them. So after any change to `src/ui.cpp`: run `pio run -e sim`, look at
+the pictures that should have changed, and publish `sim/shots/index.html`
+to the comment page (https://claude.ai/artifact/15oH6qixc9oFqpui1J51BC,
+pass it as `url`) so Jens sees the current screens. That page is now this
+generated one; the earlier hand-made page with notes and the web-page
+previews is gone from it.
+
 Next, in order: more comments from Jens on the screens, if any. On the Fire, repeat the upload test alone
 and during a take. Since the audio driver's buffers were shrunk, a take on
 the Basic recorded with no dropped frames and a longest capture gap of 5 ms;

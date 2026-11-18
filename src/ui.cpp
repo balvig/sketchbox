@@ -111,13 +111,8 @@ void drawName() {
 }
 
 // The three icons sit 8 apart: cloud from 243, Wi-Fi from 267, battery from 290.
-void drawWifi(int state) {  // 0 offline, 1 to 4 bars, 10 hotspot
+void drawWifi(int state) {  // 0 offline (the hotspot too), 1 to 4 bars
   lcd.fillRect(265, 3, 20, 14, kBlack);
-  if (state == 10) {
-    smallText(1, accent);
-    lcd.drawString("AP", 269, 6);
-    return;
-  }
   for (int i = 0; i < 4; ++i) {
     int h = 3 + i * 3;
     Colour colour = i < state ? kInk : kFaint;
@@ -133,11 +128,10 @@ void cloudShape(int x, int y, Colour colour) {
   lcd.fillCircle(x + 11, y + 5, 4, colour);
 }
 
-void drawCloud(int state) {  // 0 not linked, 1 linked, 2 sending
-  Colour colour = state == 2 ? kBlue : state == 1 ? kInk : kFaint;
-  lcd.fillRect(241, 3, 20, 14, kBlack);
-  cloudShape(243, 4, colour);
-  if (state == 0) lcd.drawLine(243, 16, 259, 4, kRed);
+void drawCloud(bool linked) {
+  lcd.fillRect(241, 3, 21, 14, kBlack);
+  cloudShape(243, 4, linked ? kInk : kDim);
+  if (!linked) lcd.drawLine(243, 16, 259, 4, kRed);
 }
 
 void drawBattery(int quarters, bool charging) {
@@ -150,7 +144,6 @@ void drawBattery(int quarters, bool charging) {
 
 void drawTop(bool all) {
   static int lastScreen = -1, lastWifi = -1, lastCloud = -1, lastBattery = -1;
-  static Field sending = {196, 6, 40, 1, true};
   static uint32_t checkedAt = 0, batteryAt = 0;
   static int battery = 0;
   if (all) {
@@ -167,17 +160,13 @@ void drawTop(bool all) {
   checkedAt = now;
 
   int signal = dropsync::signal();
-  int wifi = dropsync::setupMode() ? 10
-             : !dropsync::online() ? 0
+  int wifi = !dropsync::online() ? 0
              : signal > -55 ? 4 : signal > -67 ? 3 : signal > -78 ? 2 : 1;
   if (wifi != lastWifi) drawWifi(lastWifi = wifi);
 
-  int percent = dropsync::percent();
-  int cloud = !dropsync::linked() ? 0 : percent >= 0 ? 2 : 1;
+  // (An upload shows as the notice on TAPE, not here.)
+  int cloud = dropsync::linked();
   if (cloud != lastCloud) drawCloud(lastCloud = cloud);
-  char text[8] = "";
-  if (percent >= 0) snprintf(text, sizeof(text), "%d%%", percent);
-  sending.show(text, kBlue, all);
 
   // The power chip only reports the level in quarters, over I2C: not often.
   if (all || now - batteryAt > 5000) {
@@ -399,6 +388,14 @@ void drawCode(const char* code, bool all) {
   if (!all && strcmp(now, last) == 0) return;
   strcpy(last, now);
   lcd.fillRect(0, kTopLine + 1, 320, kBottomLine - kTopLine - 1, kBlack);
+  if (!code[0]) {
+    // The hotspot is on its way up: there is nothing to scan yet.
+    smallText(2, accent);
+    lcd.drawString("ONE MOMENT", 12, 40);
+    smallText(1, kDim);
+    lcd.drawString("OPENING THE DEVICE'S HOTSPOT.", 12, 68);
+    return;
+  }
   lcd.qrcode(code, 12, 36, 168);
   const char* title[2];
   const char* lines[5] = {"", "", "", "", ""};
@@ -439,19 +436,20 @@ void drawCode(const char* code, bool all) {
 }
 
 void drawSetup(const Recorder& r) {
-  static Field states[kSettings], notes[2];
+  static Field states[kSettings];
   static const char* const kItemNames[kSettings] = {"WI-FI", "DROPBOX", "INPUT GAIN", "THRESHOLD", "COLOR"};
   static int lastMarked = -2, lastView = -1;  // (the bottom bar redraws itself when its words change)
   if (states[0].w == 0) {
     for (int i = 0; i < kSettings; ++i) {
       states[i] = {140, (int16_t)kItemY[i], 172, 2, true};
-      if (i < 2) notes[i] = {kItemX, (int16_t)(kItemY[i] + 20), 302, 1, false};
     }
   }
 
   char code[72];
   scanCode(code, sizeof(code));
-  if (!code[0]) showCode = false;  // the job is done, or there is no address yet
+  // Nothing to scan: the job is done, or the network went away. (Unless the
+  // hotspot is being opened: its code comes in a few seconds.)
+  if (!code[0] && !dropsync::settingUp()) showCode = false;
   bool all = fresh || lastView != showCode;
   lastView = showCode;
   if (showCode) {
@@ -481,25 +479,22 @@ void drawSetup(const Recorder& r) {
 
   // States that need something done are in the accent colour.
   char text[40];
-  if (hotspot || !dropsync::networkName()[0]) {
-    states[kWifi].show("NOT SET UP", tint(kWifi, accent), rows);
+  // (On the hotspot, the "network name" is the hotspot's own.)
+  bool known = !hotspot && dropsync::networkName()[0];
+  if (!known) {
+    states[kWifi].show("DISCONNECTED", tint(kWifi, accent), rows);
+  } else if (!online) {
+    states[kWifi].show("RECONNECTING", tint(kWifi, accent), rows);
   } else {
     states[kWifi].show(dropsync::networkName(), tint(kWifi, kInk), rows);
   }
-  notes[kWifi].show(!hotspot && !online ? "RECONNECTING" : "", dim(kWifi) ? kFaint : accent, rows);
 
-  int percent = dropsync::percent();
-  if (percent >= 0) {
-    snprintf(text, sizeof(text), "SENDING %d%%", percent);
-    states[kDropbox].show(text, tint(kDropbox, kBlue), rows);
-  } else if (linked) {
+  // (Uploads show in the top bar and on FILES, not here.)
+  if (linked) {
     states[kDropbox].show("LINKED", tint(kDropbox, kInk), rows);
   } else {
     states[kDropbox].show("NOT LINKED", tint(kDropbox, accent), rows);
   }
-  strlcpy(text, linked ? dropsync::status() : "", sizeof(text));
-  upperCase(text);
-  notes[kDropbox].show(text, dim(kDropbox) ? kFaint : kDim, rows);
 
   snprintf(text, sizeof(text), "%s%d dB", r.gainDb ? "+" : "", r.gainDb);
   states[kInputGain].show(text, tint(kInputGain, kInk), rows);
@@ -642,6 +637,9 @@ Action press(int button, bool held) {
       // Any press puts the code to scan away and stops serving its page
       // (unless the page is needed anyway: not linked, or on the hotspot).
       if (showCode) {
+        // Backing out of changing the network also closes the hotspot, if
+        // there is a network to go back to.
+        if (codeFor == kWifi) dropsync::keepWifi();
         showCode = false;
         codeFor = -1;
         dropsync::showPage(false);
@@ -669,8 +667,8 @@ Action press(int button, bool held) {
       }
       if (!adjusting) {
         // Wi-Fi and Dropbox are dealt with on the web page: serve it and show
-        // its code. Off the network, asking for Wi-Fi restarts the device
-        // into its hotspot, and there is no page to show for Dropbox.
+        // its code. Off the network, asking for Wi-Fi opens the device's
+        // hotspot, and there is no page to show for Dropbox.
         if (setting == kWifi || setting == kDropbox) {
           codeFor = setting;
           if (setting == kWifi && !dropsync::setupMode()) {

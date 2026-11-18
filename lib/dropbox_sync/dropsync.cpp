@@ -72,12 +72,16 @@ void carryOn() {
     uint32_t total = outgoing.size();
     uint32_t ms = uploader::elapsedMs();
     percentSent = uploader::sentBytes() * 100ull / (total ? total : 1);
+    // "Sending take011 35%": the file's name without what follows the dot.
+    const char* name = outgoingPath + 1;
+    const char* dot = strrchr(name, '.');
+    int length = min((int)(dot ? dot - name : strlen(name)), 13);
     if (uploader::state() == uploader::kConnecting) {
-      strcpy(line, "Upload: connecting");
+      snprintf(line, sizeof(line), "Sending %.*s...", length, name);
     } else {
-      snprintf(line, sizeof(line), "Upload %d%%  %u KB/s", percentSent,
-               (unsigned)(ms ? uploader::sentBytes() / 1024.0f * 1000 / ms : 0));
+      snprintf(line, sizeof(line), "Sending %.*s %d%%", length, name, percentSent);
     }
+    (void)ms;
     return;
   }
   outgoing.close();

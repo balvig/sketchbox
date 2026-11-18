@@ -663,13 +663,12 @@ void loop() {
     if (!drain(false)) phase.store(kFinishing);  // card error: finishTake reports it
   }
   if (phase.load() == kFinishing) finishTake();
-  // Dropbox syncing. When an upload ends, its outcome becomes the notice.
+  // Dropbox syncing. An upload's progress is the notice while it runs, and
+  // its outcome when it ends.
   static bool wasSending = false;
   dropsync::service();
-  if (wasSending && !dropsync::busy()) {
-    strlcpy(notice, dropsync::status(), sizeof(notice));
-    takelist::refresh();
-  }
+  if (wasSending || dropsync::busy()) strlcpy(notice, dropsync::status(), sizeof(notice));
+  if (wasSending && !dropsync::busy()) takelist::refresh();
   wasSending = dropsync::busy();
   // New Wi-Fi details were saved: end the take properly, then start afresh.
   if (dropsync::restartWanted()) {
