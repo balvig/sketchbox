@@ -185,11 +185,14 @@ void drawTop(bool all) {
 // The middle label shows how far in you are, that is, how far holding the
 // middle button leads back out: plain at a screen's top level (0), in a
 // border one level in (1), on a filled box two levels in (2).
+// `symbol` puts a tape deck's sign before the middle label: 1 a round dot
+// (record), 2 a square (stop), in `symbolColour`.
 void drawBottom(const char* action, bool all, const char* left = nullptr, const char* right = nullptr,
-                int inside = 0) {
-  static char last[40] = "";
+                int inside = 0, int symbol = 0, Colour symbolColour = kInk) {
+  static char last[48] = "";
   char now[sizeof(last)];
-  snprintf(now, sizeof(now), "%s|%s|%s|%d", action, left ? left : "", right ? right : "", inside);
+  snprintf(now, sizeof(now), "%s|%s|%s|%d|%d|%d", action, left ? left : "", right ? right : "", inside, symbol,
+           (int)symbolColour);
   if (!all && strcmp(now, last) == 0) return;
   strcpy(last, now);
   lcd.fillRect(0, kBottomLine, 320, 240 - kBottomLine, kBlack);
@@ -204,7 +207,15 @@ void drawBottom(const char* action, bool all, const char* left = nullptr, const 
   if (inside == 2) lcd.fillRoundRect(108, 223, 104, 15, 4, kInk);
   smallText(1, kInk, top_center);
   if (inside == 2) lcd.setTextColor(kBlack, kInk);
-  lcd.drawString(action, 160, 227);
+  // The symbol and the word are centred together: 7 for the symbol, 5
+  // between them if there is a word.
+  int width = (int)strlen(action) * 6;
+  int before = symbol ? 7 + (width ? 5 : 0) : 0;
+  int x = 160 - (width + before) / 2;
+  if (symbol == 1) lcd.fillCircle(x + 3, 230, 3, symbolColour);
+  if (symbol == 2) lcd.fillRect(x, 227, 7, 7, symbolColour);
+  lcd.setTextDatum(top_left);
+  lcd.drawString(action, x + before, 227);
 }
 
 // ---- TAPE ------------------------------------------------------------------
@@ -457,7 +468,13 @@ void drawTape(const Recorder& r) {
     meterAt = now;
     drawMeter(r.level, r.clipped, fresh);
   }
-  drawBottom("TAPE", fresh);
+  // A tape deck's button, no word: what pressing does. Armed, the stop
+  // square; disarmed, the red record dot.
+  if (r.state == Recorder::kOff) {
+    drawBottom("", fresh, nullptr, nullptr, 0, 1, kRed);
+  } else {
+    drawBottom("", fresh, nullptr, nullptr, 0, 2, kInk);
+  }
 }
 
 // ---- SETUP -----------------------------------------------------------------

@@ -16,6 +16,7 @@
 #include <M5Unified.h>
 #include <stdlib.h>
 #include <sys/stat.h>
+#include <unistd.h>
 
 #include <string>
 #include <vector>
@@ -301,7 +302,10 @@ int run(bool* running) {
   if (!scene) return live(running);
   int result = shoot(*scene, folder);
   fflush(stdout);
-  exit(result);  // one picture per run: the screens keep their state in statics
+  // One picture per run: the screens keep their state in statics. Straight
+  // out, without the usual tidying up: that runs while the window's own
+  // thread is still going, and now and then crashed, failing the build.
+  _exit(result);
 }
 
 }  // namespace sim

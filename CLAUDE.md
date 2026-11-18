@@ -415,6 +415,12 @@ dropped-frames figure with the flush (nobody read the log during his take).
 the history of how the screens looked. Do not add it to `.gitignore`. The
 project is a git repository and Jens commits it himself.
 
+Middle label on TAPE (18 Nov 2026, Jens, after several tries): no word,
+only a tape deck's button for what pressing does: the stop square while
+armed (listening or recording), the red record dot while disarmed. Tried
+and dropped: "TAPE", PAUSE/STOP/LISTEN, a small switch, LISTEN ON/OFF,
+ARMED/DISARMED with and without symbols.
+
 Next, in order: more comments from Jens on the screens, if any. On the Fire, repeat the upload test alone
 and during a take. Since the audio driver's buffers were shrunk, a take on
 the Basic recorded with no dropped frames and a longest capture gap of 5 ms;
