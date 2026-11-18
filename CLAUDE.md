@@ -346,12 +346,10 @@ speed is no longer shown anywhere (it is still in the serial log).
 Pictures keep themselves up to date (18 Nov 2026, Jens asked): every build
 of the simulator (`pio run -e sim`) runs `sim/after_build.py`, which takes
 all the pictures again and writes `sim/shots/index.html`, one page with all
-of them. So after any change to `src/ui.cpp`: run `pio run -e sim`, look at
-the pictures that should have changed, and publish `sim/shots/index.html`
-to the comment page (https://claude.ai/artifact/15oH6qixc9oFqpui1J51BC,
-pass it as `url`) so Jens sees the current screens. That page is now this
-generated one; the earlier hand-made page with notes and the web-page
-previews is gone from it.
+of them. So after any change to `src/ui.cpp`: run `pio run -e sim` and look at
+the pictures that should have changed. Do not publish them to an artifact:
+Jens said not to keep one in sync any more (18 Nov 2026); he looks at
+`sim/shots/index.html` or the simulator's window.
 
 Next, in order: more comments from Jens on the screens, if any. On the Fire, repeat the upload test alone
 and during a take. Since the audio driver's buffers were shrunk, a take on
