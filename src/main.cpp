@@ -25,6 +25,7 @@
 #include "held_blocks.h"
 #include "loud_steps.h"
 #include "notices.h"
+#include "take_name.h"
 #include "take_rules.h"
 #include "takelist.h"
 #include "wav_header.h"
@@ -222,7 +223,7 @@ void repairTakes() {
     const char* name = file.name();
     if (name[0] == '/') ++name;
     uint8_t start[4] = {};
-    if (!file.isDirectory() && strncmp(name, "take", 4) == 0 && strlen(name) < sizeof(found[0]) - 1 &&
+    if (!file.isDirectory() && take_name::number(name) > 0 && strlen(name) < sizeof(found[0]) - 1 &&
         file.size() > kHeaderSize && file.read(start, 4) == 4 && !wav::hasHeader(start)) {
       snprintf(found[count++], sizeof(found[0]), "/%s", name);
     }
@@ -238,7 +239,9 @@ void repairTakes() {
     file.close();
     Serial.printf("%s: was left unfinished, %s (%.1f s)\n", found[i] + 1, ok ? "repaired" : "could not be repaired",
                   bytes / 2.0f / kSampleRate);
-    if (ok) say(ui::kRecovered, "%.7s recovered", found[i] + 1);
+    char shown[12];
+    take_name::stem(shown, sizeof(shown), found[i] + 1);
+    if (ok) say(ui::kRecovered, "%s recovered", shown);
   }
 }
 
@@ -278,7 +281,8 @@ bool drain(bool everything) {
 }
 
 void takePath(char* path, size_t size, int index) {
-  snprintf(path, size, "/take%03d.wav", index);
+  path[0] = '/';
+  take_name::make(path + 1, size - 1, index);
 }
 
 bool holdsAudio(const char* path) {
@@ -325,7 +329,7 @@ void startListening() {
     cardReady = false;
     return;
   }
-  snprintf(takeName, sizeof(takeName), "take%03d.wav", nextIndex);
+  take_name::make(takeName, sizeof(takeName), nextIndex);
   takeBytes = 0;
   takeStartedMs = 0;
   slowestWriteMs = 0;
@@ -363,7 +367,9 @@ void finishTake() {
     snprintf(full, sizeof(full), "/sd%s", path);
     bool cut = truncate(full, kHeaderSize + keepBytes) == 0;
     if (ok) {
-      say(ui::kSaved, "%.7s saved", takeName);  // its length is on FILES
+      char shown[12];
+      take_name::stem(shown, sizeof(shown), takeName);
+      say(ui::kSaved, "%s saved", shown);  // its length is on FILES
     } else {
       say(ui::kProblem, "Card error: take cut?");
     }
@@ -413,8 +419,7 @@ void toggleArmed() {
 // For the Dropbox syncing: a file in the card's top folder is ready to be
 // sent if it is a take with audio in it and not the one open for writing.
 bool readyToSend(const char* name, uint32_t size) {
-  size_t length = strlen(name);
-  bool isTake = length > 8 && strncmp(name, "take", 4) == 0 && strcmp(name + length - 4, ".wav") == 0;
+  bool isTake = take_name::number(name) > 0;
   bool inUse = phase.load() != kDisarmed && strcmp(name, takeName) == 0;
   return isTake && !inUse && size > kHeaderSize;
 }

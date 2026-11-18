@@ -39,7 +39,7 @@ uint32_t openingAt = 0;
 bool linked = true;
 int percent = -1;  // of an upload; -1: none
 bool pageWanted = false;
-const char* syncStatus = "Sent take011.wav";
+const char* syncStatus = "Sent sketch011.wav";
 int takes = 11;
 extern ui::Recorder recorder;
 void say(ui::Notice kind, const char* words);
@@ -57,7 +57,7 @@ void tick(uint32_t ms) {
   if (wifi == kOpening && clockMs - openingAt > 3000) wifi = kHotspot;
   if (percent >= 0) {
     percent = (clockMs / 300) % 101;
-    say(ui::kSending, "take011");
+    say(ui::kSending, "sketch011");
     recorder.progress = percent;
   }
   if (recorder.state == ui::Recorder::kRecording) recorder.seconds = 754 + (clockMs - 100000) / 1000;
@@ -188,10 +188,10 @@ const Scene kScenes[] = {
     {"tape-recording", [] { recorder.state = ui::Recorder::kRecording; }, ""},
     {"tape-off", [] { recorder.state = ui::Recorder::kOff; }, ""},
     {"tape-gain", [] { recorder.gainDb = 12; sound = true; }, ""},
-    {"tape-saved", [] { say(ui::kSaved, "take011 saved"); }, ""},
-    {"tape-sent", [] { say(ui::kSaved, "take011 saved"); }, "n"},
+    {"tape-saved", [] { say(ui::kSaved, "sketch011 saved"); }, ""},
+    {"tape-sent", [] { say(ui::kSaved, "sketch011 saved"); }, "n"},
     {"tape-too-short", [] { say(ui::kSkipped, "Too short"); }, ""},
-    {"tape-recovered", [] { say(ui::kRecovered, "take012 recovered"); }, ""},
+    {"tape-recovered", [] { say(ui::kRecovered, "sketch012 recovered"); }, ""},
     {"tape-upload-failed", [] { say(ui::kProblem, "No reply from Dropbox"); }, ""},
     {"tape-no-card", [] { recorder.cardReady = false; }, ""},
     {"tape-offline-unlinked", [] { wifi = kReconnecting; linked = false; }, ""},
@@ -222,7 +222,7 @@ void press(char key) {
   if (key == 'c') act(ui::press(2, false));
   if (key == 'h') act(ui::press(1, true));
   if (key == 'n') {  // the notice changes: the old one slides away, the new one in
-    say(ui::kSent, "take011 sent");
+    say(ui::kSent, "sketch011 sent");
     return;
   }
   frames(key == 'w' ? 200 : 10);

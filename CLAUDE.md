@@ -421,6 +421,14 @@ armed (listening or recording), the red record dot while disarmed. Tried
 and dropped: "TAPE", PAUSE/STOP/LISTEN, a small switch, LISTEN ON/OFF,
 ARMED/DISARMED with and without symbols.
 
+Files are called sketchNNN.wav (18 Nov 2026, Jens; takeNNN.wav before).
+The screens say SKETCH 012 too, on the cassette, on FILES and in the
+notices. Files named takeNNN.wav already on a card are still listed, sent
+and repaired (`lib/recorder/take_name.h`, with tests); the numbering
+carries on from the same counter. In the code and in these notes a
+recording is still "a take". Older sections above that say takeNNN.wav
+describe the name as it was.
+
 Next, in order: more comments from Jens on the screens, if any. On the Fire, repeat the upload test alone
 and during a take. Since the audio driver's buffers were shrunk, a take on
 the Basic recorded with no dropped frames and a longest capture gap of 5 ms;

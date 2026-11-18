@@ -426,7 +426,7 @@ void drawTape(const Recorder& r) {
   }
 
   char text[40];
-  snprintf(text, sizeof(text), "TAKE %03d", r.takeNumber);
+  snprintf(text, sizeof(text), "SKETCH %03d", r.takeNumber);
   takeName.show(text, kInk, fresh);
 
   // A lamp and a word: red and blinking while recording, green when a sound
@@ -685,7 +685,7 @@ void drawFiles(const Recorder&) {
       continue;
     }
     const takelist::Take& take = takelist::at(index);
-    snprintf(text, sizeof(text), "TAKE %03d", take.number);
+    snprintf(text, sizeof(text), "SKETCH %03d", take.number);
     smallText(2, kInk);
     lcd.drawString(text, 8, y + 4);
     // 16-bit mono at 44.1 kHz after a 44-byte header.

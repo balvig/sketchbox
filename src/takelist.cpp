@@ -1,5 +1,7 @@
 #include "takelist.h"
 
+#include "take_name.h"
+
 #include <SD.h>
 
 namespace takelist {
@@ -61,11 +63,10 @@ void service(bool wanted) {
   }
   const char* name = file.name();
   if (name[0] == '/') ++name;
-  size_t length = strlen(name);
+  int number = take_name::number(name);
   // The file open for the next take is still empty and is left out.
-  if (!file.isDirectory() && length > 8 && strncmp(name, "take", 4) == 0 &&
-      strcmp(name + length - 4, ".wav") == 0 && file.size() > kHeaderSize) {
-    add({(uint16_t)atoi(name + 4), inSent, (uint32_t)file.size()});
+  if (!file.isDirectory() && number > 0 && file.size() > kHeaderSize) {
+    add({(uint16_t)number, inSent, (uint32_t)file.size()});
     ++all;
     if (!inSent) ++unsent;
     bytes += file.size();

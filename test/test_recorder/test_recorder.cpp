@@ -8,6 +8,7 @@
 #include "held_blocks.h"
 #include "loud_steps.h"
 #include "notices.h"
+#include "take_name.h"
 #include "take_rules.h"
 #include "wav_header.h"
 
@@ -441,6 +442,43 @@ void test_notice_works_when_the_clock_wraps() {
   expectNotice(notices, 0xFFFFFF00u + 2000, kSkipped, "two");  // past the wrap
 }
 
+// ---- File names ----
+
+void test_name_of_a_new_recording() {
+  char name[16];
+  take_name::make(name, sizeof(name), 12);
+  TEST_ASSERT_EQUAL_STRING("sketch012.wav", name);
+  take_name::make(name, sizeof(name), 1234);
+  TEST_ASSERT_EQUAL_STRING("sketch1234.wav", name);
+}
+
+void test_name_gives_back_its_number() {
+  TEST_ASSERT_EQUAL_INT(12, take_name::number("sketch012.wav"));
+  TEST_ASSERT_EQUAL_INT(1234, take_name::number("sketch1234.wav"));
+}
+
+void test_name_from_before_the_renaming_still_counts() {
+  TEST_ASSERT_EQUAL_INT(7, take_name::number("take007.wav"));
+}
+
+void test_name_of_anything_else_is_not_a_recording() {
+  TEST_ASSERT_EQUAL_INT(0, take_name::number("notes.txt"));
+  TEST_ASSERT_EQUAL_INT(0, take_name::number("sketch.wav"));
+  TEST_ASSERT_EQUAL_INT(0, take_name::number("sketch012.mp3"));
+  TEST_ASSERT_EQUAL_INT(0, take_name::number("sketch012.wav.part"));
+  TEST_ASSERT_EQUAL_INT(0, take_name::number("sketchbook.wav"));
+  TEST_ASSERT_EQUAL_INT(0, take_name::number("mysketch012.wav"));
+  TEST_ASSERT_EQUAL_INT(0, take_name::number(""));
+}
+
+void test_name_for_showing_has_no_ending() {
+  char shown[12];
+  take_name::stem(shown, sizeof(shown), "sketch012.wav");
+  TEST_ASSERT_EQUAL_STRING("sketch012", shown);
+  take_name::stem(shown, sizeof(shown), "averyveryverylongname.wav");
+  TEST_ASSERT_EQUAL_STRING("averyveryve", shown);  // cut to what fits
+}
+
 // ---- The threshold steps ----
 
 void test_threshold_steps_up_and_down_through_the_choices() {
@@ -506,6 +544,11 @@ int main() {
   RUN_TEST(test_notice_clear_forgets_what_happened_but_not_the_sending);
   RUN_TEST(test_notice_with_too_many_waiting_the_oldest_gives_way);
   RUN_TEST(test_notice_works_when_the_clock_wraps);
+  RUN_TEST(test_name_of_a_new_recording);
+  RUN_TEST(test_name_gives_back_its_number);
+  RUN_TEST(test_name_from_before_the_renaming_still_counts);
+  RUN_TEST(test_name_of_anything_else_is_not_a_recording);
+  RUN_TEST(test_name_for_showing_has_no_ending);
   RUN_TEST(test_threshold_steps_up_and_down_through_the_choices);
   RUN_TEST(test_threshold_stops_at_the_ends);
   RUN_TEST(test_threshold_remembered_value_becomes_one_of_the_choices);
