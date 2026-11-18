@@ -246,7 +246,8 @@ lamp on TAPE stays.
 SETUP layout (18 Nov, Jens): five rows, name on the left and state on the
 right (colour as swatches). The QR code no longer shares the screen: when
 there is one it takes the whole of SETUP, with a few words on what to do,
-shown on arriving at SETUP or on acting on the WI-FI or DROPBOX row; any
+shown only on acting on the WI-FI or DROPBOX row (it first also appeared on
+arriving at SETUP; Jens found that surprising, 18 Nov); any
 press of the middle button puts it away (and ends a change of network).
 
 SETUP menu, third version (18 Nov, Jens): in the menu the middle label is
@@ -259,7 +260,13 @@ was when the row was picked. The middle label on TAPE is just "TAPE" (the button
 and disarms) and on FILES "FILES 1/2".
 
 The middle label in the bottom bar has a border only inside the menu, a
-picked row or the code screen, meaning "hold to get out" (Jens, 18 Nov).
+picked row or the code screen, meaning "hold to get out" (Jens, 18 Nov);
+with a row picked it is a filled box, dark on light, one level further in.
+
+Wi-Fi and Dropbox rows (18 Nov, Jens): the left/right CHANGE and UNLINK
+choice is gone. Picking either row serves the web page and goes straight to
+its QR code; the page's front links or unlinks Dropbox and `/wifi` changes
+the network. Nothing is unlinked on the device itself any more.
 
 Next, in order: more comments from Jens on the screens, if any. On the Fire, repeat the upload test alone
 and during a take. Since the audio driver's buffers were shrunk, a take on

@@ -50,11 +50,14 @@ const char* address();
 // linked. pageShown() says whether it is, for showing its address().
 bool pageShown();
 
-// The user wants another Wi-Fi network. On the network: serves the page until
-// showPage(false). Off it: asks for a restart (restartWanted) into the setup
-// hotspot.
-void changeWifi();
+// showPage(true) serves the page at other times too, until showPage(false):
+// its front is for linking and unlinking Dropbox, and <address>/wifi is for
+// changing the network.
 void showPage(bool on);
+
+// The user wants another Wi-Fi network. On the network: showPage(true). Off
+// it: asks for a restart (restartWanted) into the setup hotspot.
+void changeWifi();
 
 // Forgets the Dropbox authorisation. The page is then served for linking.
 void unlink();

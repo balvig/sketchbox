@@ -52,9 +52,8 @@ int screen = kTape;
 bool fresh = true;  // the screen has just changed: draw all of it
 bool editing = false;  // SETUP: in the settings, where left and right are up and down
 int setting = 0;       // SETUP: which item the middle button acts on
-bool changingWifi = false;  // SETUP: the page is being served for a new network
+int codeFor = -1;           // SETUP: the row (kWifi or kDropbox) whose code was asked for
 bool adjusting = false;     // SETUP: one item is picked; left and right change it
-bool other = false;         // SETUP: for Wi-Fi and Dropbox, "change" / "unlink" is chosen
 int accentBefore = 0;       // SETUP: the colour when the row was picked, for cancelling
 bool showCode = false;      // SETUP: the code to scan has the screen, if there is one
 int page = 0;               // FILES: which page of the list
@@ -189,10 +188,11 @@ void drawTop(bool all) {
 // ---- Bottom bar: what the three buttons do ---------------------------------
 
 // `left` and `right` default to the names of the screens on either side.
-// The middle label has a border only when holding the middle button leads
-// back out of where you are (`inside`).
+// The middle label shows how far in you are, that is, how far holding the
+// middle button leads back out: plain at a screen's top level (0), in a
+// border one level in (1), on a filled box two levels in (2).
 void drawBottom(const char* action, bool all, const char* left = nullptr, const char* right = nullptr,
-                bool inside = false) {
+                int inside = 0) {
   static char last[40] = "";
   char now[sizeof(last)];
   snprintf(now, sizeof(now), "%s|%s|%s|%d", action, left ? left : "", right ? right : "", inside);
@@ -206,8 +206,10 @@ void drawBottom(const char* action, bool all, const char* left = nullptr, const 
   lcd.drawString(left ? left : text, 65, 227);
   snprintf(text, sizeof(text), "%s >", kNames[(screen + 1) % kScreens]);
   lcd.drawString(right ? right : text, 255, 227);
-  if (inside) lcd.drawRoundRect(108, 223, 104, 15, 4, kDim);
+  if (inside == 1) lcd.drawRoundRect(108, 223, 104, 15, 4, kDim);
+  if (inside == 2) lcd.fillRoundRect(108, 223, 104, 15, 4, kInk);
   smallText(1, kInk, top_center);
+  if (inside == 2) lcd.setTextColor(kBlack, kInk);
   lcd.drawString(action, 160, 227);
 }
 
@@ -360,14 +362,11 @@ void drawTape(const Recorder& r) {
 // Dropbox, the input gain, the level that starts a take and the accent
 // colour. In the menu (middle button) one row has a bar beside it; the
 // middle button picks it, the other rows go dim and left and right change
-// its value. For Wi-Fi and Dropbox the value to change to is CHANGE or
-// UNLINK, which takes effect when the middle button is pressed again.
-// Holding the middle button instead cancels: the value goes back.
+// its value; holding the middle button instead cancels, and the value goes
+// back. Wi-Fi and Dropbox are not changed on the device but on its web page:
+// picking either row serves the page and gives the whole screen to a code to
+// scan for it, until the middle button puts it away.
 //
-// The device's web page is served only while there is something to do on it:
-// on the setup hotspot, while not linked to Dropbox, and when a change of
-// network was asked for. A code to scan for it then takes the whole screen,
-// until the middle button puts it away.
 constexpr int kItemX = 10;
 constexpr int kItemY[kSettings] = {30, 68, 106, 144, 182};  // evenly spaced
 
@@ -376,19 +375,21 @@ constexpr int kItemY[kSettings] = {30, 68, 106, 144, 182};  // evenly spaced
 void scanCode(char* code, size_t size) {
   code[0] = 0;
   const char* address = dropsync::address();
-  bool wanted = dropsync::setupMode() || changingWifi || !dropsync::linked();  // not just lingering after linking
-  if (!wanted || !dropsync::pageShown() || !address[0]) return;
+  if (!dropsync::pageShown() || !address[0]) return;
   if (dropsync::setupMode()) {
     snprintf(code, size, "WIFI:T:nopass;S:%s;;", dropsync::networkName());
   } else {
-    snprintf(code, size, "http://%s", address);
+    // The page's front is about Dropbox; the network has a page of its own.
+    snprintf(code, size, "http://%s%s", address, codeFor == kWifi ? "/wifi" : "");
   }
 }
 
 void drawCode(const char* code, bool all) {
-  static char last[72] = "";
-  if (!all && strcmp(code, last) == 0) return;
-  strlcpy(last, code, sizeof(last));
+  static char last[80] = "";
+  char now[sizeof(last)];
+  snprintf(now, sizeof(now), "%s %d", code, dropsync::linked());  // the words depend on it too
+  if (!all && strcmp(now, last) == 0) return;
+  strcpy(last, now);
   lcd.fillRect(0, kTopLine + 1, 320, kBottomLine - kTopLine - 1, kBlack);
   lcd.qrcode(code, 12, 36, 168);
   const char* title[2];
@@ -401,18 +402,23 @@ void drawCode(const char* code, bool all) {
     lines[2] = "THEN ENTER YOUR";
     lines[3] = "NETWORK.";
     lines[4] = dropsync::networkName();
-  } else if (!dropsync::linked()) {
+  } else if (codeFor == kWifi) {
+    title[0] = "CHANGE";
+    title[1] = "WI-FI";
+    lines[0] = "SCAN AND ENTER THE";
+    lines[1] = "NEW NETWORK.";
+    lines[4] = dropsync::address();
+  } else if (dropsync::linked()) {
+    title[0] = "DROPBOX";
+    title[1] = "LINKED";
+    lines[0] = "SCAN TO UNLINK.";
+    lines[4] = dropsync::address();
+  } else {
     title[0] = "LINK";
     title[1] = "DROPBOX";
     lines[0] = "SCAN, ALLOW ACCESS,";
     lines[1] = "AND PASTE IN THE";
     lines[2] = "CODE DROPBOX SHOWS.";
-    lines[4] = dropsync::address();
-  } else {
-    title[0] = "CHANGE";
-    title[1] = "WI-FI";
-    lines[0] = "SCAN AND ENTER THE";
-    lines[1] = "NEW NETWORK.";
     lines[4] = dropsync::address();
   }
   smallText(2, accent);
@@ -442,7 +448,7 @@ void drawSetup(const Recorder& r) {
   lastView = showCode;
   if (showCode) {
     drawCode(code, all);
-    drawBottom("BACK", all, nullptr, nullptr, true);
+    drawBottom("BACK", all, nullptr, nullptr, 1);
     return;
   }
   if (all && !fresh) lcd.fillRect(0, kTopLine + 1, 320, kBottomLine - kTopLine - 1, kBlack);
@@ -467,9 +473,7 @@ void drawSetup(const Recorder& r) {
 
   // States that need something done are in the accent colour.
   char text[40];
-  if (adjusting && setting == kWifi && other) {
-    states[kWifi].show("CHANGE", accent, rows);
-  } else if (hotspot || !dropsync::networkName()[0]) {
+  if (hotspot || !dropsync::networkName()[0]) {
     states[kWifi].show("NOT SET UP", tint(kWifi, accent), rows);
   } else {
     states[kWifi].show(dropsync::networkName(), tint(kWifi, kInk), rows);
@@ -477,9 +481,7 @@ void drawSetup(const Recorder& r) {
   notes[kWifi].show(!hotspot && !online ? "RECONNECTING" : "", dim(kWifi) ? kFaint : accent, rows);
 
   int percent = dropsync::percent();
-  if (adjusting && setting == kDropbox && other) {
-    states[kDropbox].show("UNLINK", accent, rows);
-  } else if (percent >= 0) {
+  if (percent >= 0) {
     snprintf(text, sizeof(text), "SENDING %d%%", percent);
     states[kDropbox].show(text, tint(kDropbox, kBlue), rows);
   } else if (linked) {
@@ -515,9 +517,9 @@ void drawSetup(const Recorder& r) {
   // The middle label says where you are; the side ones what they do there.
   if (adjusting) {
     bool amount = setting == kInputGain || setting == kTrigger;
-    drawBottom(kItemNames[setting], all, amount ? "-" : "<", amount ? "+" : ">", true);
+    drawBottom(kItemNames[setting], all, amount ? "-" : "<", amount ? "+" : ">", 2);
   } else if (editing) {
-    drawBottom(kItemNames[setting], all, "UP", "DOWN", true);
+    drawBottom(kItemNames[setting], all, "UP", "DOWN", 1);
   } else {
     drawBottom("SETUP", all);
   }
@@ -600,8 +602,7 @@ Action adjust(int step) {
       fresh = true;  // it is all over the screen
       return kNothing;
     default:
-      other = !other;  // Wi-Fi and Dropbox: as it is, or change / unlink
-      return kNothing;
+      return kNothing;  // Wi-Fi and Dropbox are never "picked": they go to the code
   }
 }
 
@@ -616,21 +617,19 @@ Action press(int button, bool held) {
     }
     screen = (screen + kScreens + step) % kScreens;
     fresh = true;
-    // Coming to SETUP with something to scan: show it straight away.
-    showCode = screen == kSetup;
+    showCode = false;  // the code is only shown when its row is picked
     return kNothing;
   }
   switch (screen) {
     case kTape:
       return held ? kNothing : kArm;
     case kSetup:
-      // Any press puts the code to scan away, and ends a change of network.
+      // Any press puts the code to scan away and stops serving its page
+      // (unless the page is needed anyway: not linked, or on the hotspot).
       if (showCode) {
         showCode = false;
-        if (changingWifi) {
-          changingWifi = false;
-          dropsync::showPage(false);
-        }
+        codeFor = -1;
+        dropsync::showPage(false);
         return kNothing;
       }
       // Holding goes back one level. From a picked item that cancels: its
@@ -640,7 +639,7 @@ Action press(int button, bool held) {
           editing = false;
           return kNothing;
         }
-        adjusting = other = false;
+        adjusting = false;
         if (accentIndex != accentBefore) {
           accentIndex = accentBefore;
           accent = kAccents[accentIndex];
@@ -654,31 +653,25 @@ Action press(int button, bool held) {
         return kNothing;
       }
       if (!adjusting) {
-        // Where the only thing to do is on the web page, straight to its code.
-        if (setting == kWifi ? dropsync::setupMode() : setting == kDropbox && !dropsync::linked()) {
+        // Wi-Fi and Dropbox are dealt with on the web page: serve it and show
+        // its code. Off the network, asking for Wi-Fi restarts the device
+        // into its hotspot, and there is no page to show for Dropbox.
+        if (setting == kWifi || setting == kDropbox) {
+          codeFor = setting;
+          if (setting == kWifi && !dropsync::setupMode()) {
+            dropsync::changeWifi();
+          } else {
+            dropsync::showPage(true);
+          }
           showCode = true;
           return kNothing;
         }
         adjusting = true;
-        other = false;
         accentBefore = accentIndex;
         return kRemember;
       }
-      // A second press settles it. The amounts and the colour have already
-      // taken effect; CHANGE and UNLINK do now.
+      // A second press settles it; the value has already taken effect.
       adjusting = false;
-      if (other) {
-        other = false;
-        if (setting == kWifi) {
-          // On the network this serves the page; off it, it restarts the
-          // device into its hotspot.
-          changingWifi = true;
-          dropsync::changeWifi();
-        } else {
-          dropsync::unlink();
-        }
-        showCode = true;
-      }
       return kNothing;
     default:
       if (!held) ++page;
