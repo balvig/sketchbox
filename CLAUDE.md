@@ -376,7 +376,8 @@ Notices on TAPE (18 Nov 2026, Jens picked icons and a progress bar from
 several ideas): the line under the meter is an icon, a few words, and
 while a take is being sent a bar in place of the percentage. Icons are 9 x
 7 pixels (`drawNotice` in ui.cpp), on the same seven rows as the capitals
-and the bar. Kinds (`ui::Notice`): saved (green tick, "TAKE011 12.4 S"),
+and the bar. Kinds (`ui::Notice`): saved (green tick, "TAKE011 SAVED"; no
+length, Jens: it is gone in a moment anyway, and FILES has it),
 sending (arrow, name, bar), sent (heart in the accent colour; Jens),
 too short (grey cross), recovered (green tick), problem (red triangle,
 red words). A new notice slides up into place; the one before it first

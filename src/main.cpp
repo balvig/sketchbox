@@ -363,7 +363,7 @@ void finishTake() {
     snprintf(full, sizeof(full), "/sd%s", path);
     bool cut = truncate(full, kHeaderSize + keepBytes) == 0;
     if (ok) {
-      say(ui::kSaved, "%.7s %.1f s", takeName, keepBytes / 2.0f / kSampleRate);
+      say(ui::kSaved, "%.7s saved", takeName);  // its length is on FILES
     } else {
       say(ui::kProblem, "Card error: take cut?");
     }
