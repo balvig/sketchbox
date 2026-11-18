@@ -85,7 +85,7 @@ void start() {
     wifiName = store.getString("name", "");
     wifiPassword = store.getString("password", "");
   }
-  store.remove("setup");  // a flag older firmware left here, no longer used
+  if (store.isKey("setup")) store.remove("setup");  // a flag older firmware left here
   // No hotspot by itself: only when asked for (openSetup). Until then a
   // stored network is simply tried again and again.
   if (!wifiName.isEmpty()) join(kFirstWaitMs);

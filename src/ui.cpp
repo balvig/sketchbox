@@ -285,62 +285,106 @@ void drawMeter(int level, bool clipped, bool all) {
 typedef const char* Icon[7];
 const Icon kTick = {"........#", ".......##", "#.....##.", "##...##..", ".##.##...", "..###....", "...#....."};
 const Icon kArrowUp = {"....#....", "...###...", "..#####..", ".#######.", "...###...", "...###...", "...###..."};
-const Icon kCloud = {".........", "...###...", ".#######.", "#########", "#########", ".#######.", "........."};
 const Icon kCross = {"##.....##", ".##...##.", "..##.##..", "...###...", "..##.##..", ".##...##.", "##.....##"};
 const Icon kHeart = {".##...##.", "####.####", "#########", "#########", ".#######.", "..#####..", "....#...."};
 const Icon kWarning = {"....#....", "...###...", "...#.#...", "..##.##..", "..#####..", ".###.###.", "#########"};
 
-constexpr int kNoticeX = 162, kNoticeY = 171, kNoticeEnd = 312;
+// The strip of screen the notice lives in. It has an off-screen copy (3 KB),
+// the only one in this file, so that a notice can slide without flickering.
+constexpr int kNoticeX = 162, kNoticeY = 170, kNoticeW = 158, kNoticeH = 10;
 
-void drawIcon(const Icon& icon, int x, int y, Colour colour) {
+// Draws a notice with the strip's top left corner at x, y of `to`.
+void paintNotice(lgfx::LGFXBase& to, int x, int y, int kind, const char* words, int progress) {
+  const Icon* icon = nullptr;
+  Colour iconColour = kInk, wordColour = kInk;
+  switch (kind) {
+    case kSaved: icon = &kTick; iconColour = kGreen; break;
+    case kRecovered: icon = &kTick; iconColour = kGreen; break;
+    case kSending: icon = &kArrowUp; break;
+    case kSent: icon = &kHeart; iconColour = accent; break;
+    case kSkipped: icon = &kCross; iconColour = wordColour = kDim; break;
+    case kProblem: icon = &kWarning; iconColour = wordColour = kRed; break;
+    default: return;
+  }
   for (int row = 0; row < 7; ++row) {
     for (int col = 0; col < 9; ++col) {
-      if (icon[row][col] == '#') lcd.drawPixel(x + col, y + row, colour);
+      if ((*icon)[row][col] == '#') to.drawPixel(x + col, y + 1 + row, iconColour);
     }
+  }
+  to.setFont(&fonts::Font0);
+  to.setTextSize(1);
+  to.setTextDatum(top_left);
+  to.setTextColor(wordColour);
+  to.drawString(words, x + 14, y + 1);
+  // While sending, a bar takes what room the words leave.
+  int barX = x + 14 + (int)strlen(words) * 6 + 6;
+  int barW = x + 150 - barX;
+  if (kind == kSending && barW >= 20) {
+    to.drawRect(barX, y + 1, barW, 7, kDim);
+    to.fillRect(barX + 2, y + 3, (barW - 4) * constrain(progress, 0, 100) / 100, 3, accent);
   }
 }
 
+// A new notice slides up into place. Before that, the one that is there
+// slides down and away, after it has had time to be read.
 void drawNotice(const Recorder& r, bool all) {
-  static char last[28] = "";
-  static int lastKind = -1, lastFill = -1;
-  static Colour lastAccent = 0;
-  char words[sizeof(last)];
-  strlcpy(words, r.noticeKind == kQuiet ? "" : r.notice, min(sizeof(words), (size_t)23));
-  upperCase(words);
-  // The bar takes what room the words leave.
-  int barX = kNoticeX + 14 + (int)strlen(words) * 6 + 6;
-  int barW = kNoticeEnd - barX;
-  bool bar = r.noticeKind == kSending && barW >= 20;
-
-  if (all || r.noticeKind != lastKind || strcmp(words, last) != 0 || accent != lastAccent) {
-    strcpy(last, words);
-    lastKind = r.noticeKind;
-    lastAccent = accent;
-    lastFill = -1;
-    lcd.fillRect(kNoticeX, kNoticeY - 1, 320 - kNoticeX, 10, kBlack);
-    const Icon* icon = nullptr;
-    Colour iconColour = kInk, wordColour = kInk;
-    switch (r.noticeKind) {
-      case kSaved: icon = &kTick; iconColour = kGreen; break;
-      case kSending: icon = &kArrowUp; break;
-      case kSent: icon = &kCloud; break;
-      case kSkipped: icon = &kCross; iconColour = wordColour = kDim; break;
-      case kRecovered: icon = &kHeart; iconColour = accent; break;
-      case kProblem: icon = &kWarning; iconColour = wordColour = kRed; break;
-      default: break;
-    }
-    if (icon) drawIcon(*icon, kNoticeX, kNoticeY, iconColour);
-    smallText(1, wordColour);
-    lcd.drawString(words, kNoticeX + 14, kNoticeY);
-    if (bar) lcd.drawRect(barX, kNoticeY, barW, 7, kDim);
+  constexpr uint32_t kStepMs = 20, kReadMs = 1200;
+  static const int8_t kDrop[] = {0, 1, 3, 6, kNoticeH};  // how far down, shown to hidden
+  constexpr int kHidden = sizeof(kDrop) - 1;
+  static M5Canvas strip(&lcd);
+  static bool prepared = false;
+  if (!prepared) {
+    prepared = true;
+    strip.setColorDepth(16);
+    strip.createSprite(kNoticeW, kNoticeH);  // if there is no memory: no sliding
   }
-  if (bar) {
-    int fill = (barW - 4) * constrain(r.progress, 0, 100) / 100;
-    if (fill != lastFill) {
-      lcd.fillRect(barX + 2, kNoticeY + 2, fill, 3, accent);
-      lcd.fillRect(barX + 2 + fill, kNoticeY + 2, barW - 4 - fill, 3, kBlack);
-      lastFill = fill;
+  static int kind = kQuiet, step = kHidden, moving = 0;  // moving: +1 away, -1 into place
+  static char words[23] = "";
+  static uint32_t steppedAt = 0, shownAt = 0;
+  static int lastProgress = -1;
+  static Colour lastAccent = 0;
+
+  char wanted[sizeof(words)];
+  strlcpy(wanted, r.noticeKind == kQuiet ? "" : r.notice, sizeof(wanted));
+  upperCase(wanted);
+  bool differs = r.noticeKind != kind || strcmp(wanted, words) != 0;
+  uint32_t now = millis();
+  bool paint = all || accent != lastAccent || (kind == kSending && r.progress != lastProgress);
+
+  if (differs && (all || !strip.getBuffer())) {
+    // Coming to this screen (or with no memory for sliding): simply there.
+    kind = r.noticeKind;
+    strcpy(words, wanted);
+    step = kind == kQuiet ? kHidden : 0;
+    moving = 0;
+    shownAt = now - kReadMs;
+    paint = true;
+  } else if (differs && moving == 0) {
+    if (step == kHidden) {
+      kind = r.noticeKind;
+      strcpy(words, wanted);
+      if (kind != kQuiet) moving = -1;
+    } else if (now - shownAt >= kReadMs) {
+      moving = 1;
     }
+  }
+  if (moving != 0 && now - steppedAt >= kStepMs) {
+    steppedAt = now;
+    step += moving;
+    if (step == 0) shownAt = now;
+    if (step == 0 || step == kHidden) moving = 0;
+    paint = true;
+  }
+  if (!paint) return;
+  lastProgress = r.progress;
+  lastAccent = accent;
+  if (strip.getBuffer()) {
+    strip.fillScreen(kBlack);
+    if (step < kHidden) paintNotice(strip, 0, kDrop[step], kind, words, r.progress);
+    strip.pushSprite(kNoticeX, kNoticeY);
+  } else {
+    lcd.fillRect(kNoticeX, kNoticeY, kNoticeW, kNoticeH, kBlack);
+    paintNotice(lcd, kNoticeX, kNoticeY, kind, words, r.progress);
   }
 }
 
@@ -654,7 +698,7 @@ void begin() {
   for (int i = 0; i < kAccentCount; ++i) {
     if (name == kAccentNames[i]) accentIndex = i;
   }
-  memory.remove("colour");
+  if (memory.isKey("colour")) memory.remove("colour");
   accent = kAccents[accentIndex];
   lcd.fillScreen(kBlack);
   lcd.setTextWrap(false);

@@ -179,7 +179,7 @@ bool savePicture(const std::string& path) {
 struct Scene {
   const char* name;
   void (*arrange)();   // changes to the made-up world, or nullptr
-  const char* presses;  // a, b, c: the buttons; h: hold the middle one; w: wait 4 s
+  const char* presses;  // a, b, c: the buttons; h: hold the middle one; w: wait 4 s; n: a new notice
 };
 
 const Scene kScenes[] = {
@@ -188,11 +188,11 @@ const Scene kScenes[] = {
     {"tape-off", [] { recorder.state = ui::Recorder::kOff; }, ""},
     {"tape-gain", [] { recorder.gainDb = 12; sound = true; }, ""},
     {"tape-saved", [] { say(ui::kSaved, "take011 12.4 s"); }, ""},
-    {"tape-sent", [] { say(ui::kSent, "take011 sent"); }, ""},
+    {"tape-sent", [] { say(ui::kSaved, "take011 12.4 s"); }, "n"},
     {"tape-too-short", [] { say(ui::kSkipped, "Too short"); }, ""},
     {"tape-recovered", [] { say(ui::kRecovered, "take012 recovered"); }, ""},
     {"tape-upload-failed", [] { say(ui::kProblem, "No reply from Dropbox"); }, ""},
-    {"tape-no-card", [] { recorder.cardReady = false; say(ui::kProblem, "No SD card"); }, ""},
+    {"tape-no-card", [] { recorder.cardReady = false; }, ""},
     {"tape-offline-unlinked", [] { wifi = kReconnecting; linked = false; }, ""},
     {"tape-sending", [] { percent = 0; M5.Power.level = 40; }, ""},
     {"setup", nullptr, "c"},
@@ -220,6 +220,10 @@ void press(char key) {
   if (key == 'b') act(ui::press(1, false));
   if (key == 'c') act(ui::press(2, false));
   if (key == 'h') act(ui::press(1, true));
+  if (key == 'n') {  // the notice changes: the old one slides away, the new one in
+    say(ui::kSent, "take011 sent");
+    return;
+  }
   frames(key == 'w' ? 200 : 10);
 }
 
@@ -228,7 +232,8 @@ int shoot(const Scene& scene, const std::string& folder) {
   ui::begin();
   frames(10);
   for (const char* key = scene.presses; *key; ++key) press(*key);
-  frames(40);
+  // SIM_FRAMES=n: stop after n frames (of 20 ms) instead, to catch something moving.
+  frames(getenv("SIM_FRAMES") ? atoi(getenv("SIM_FRAMES")) : 150);
   std::string path = folder + "/" + scene.name + ".png";
   bool ok = savePicture(path);
   printf("%s %s\n", ok ? "saved" : "FAILED", path.c_str());

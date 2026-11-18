@@ -24,6 +24,7 @@
 #include "dropsync.h"
 #include "held_blocks.h"
 #include "loud_steps.h"
+#include "notices.h"
 #include "take_rules.h"
 #include "takelist.h"
 #include "wav_header.h"
@@ -105,15 +106,21 @@ uint32_t slowestWriteMs = 0;
 bool cardReady = false;
 Preferences settings;
 int gainStep = 0;  // 0 to 4, in steps of 6 dB
-char notice[27] = "";  // the last thing that happened, for the TAPE screen
-ui::Notice noticeKind = ui::kQuiet;
+// What the TAPE screen says has happened. Things that happen close together
+// take turns there (lib/recorder/notices.h, which has tests).
+Notices notices;
 
 void say(ui::Notice kind, const char* format, ...) {
+  if (kind == ui::kQuiet) {
+    notices.clear();
+    return;
+  }
+  char words[27];
   va_list arguments;
   va_start(arguments, format);
-  vsnprintf(notice, sizeof(notice), format, arguments);
+  vsnprintf(words, sizeof(words), format, arguments);
   va_end(arguments);
-  noticeKind = kind;
+  notices.say(kind, words, millis());
 }
 
 void raise(std::atomic<int>& target, int value) {
@@ -301,8 +308,7 @@ void loadNextIndex() {
 // now, not when sound arrives, so that nothing has to wait for the card then.
 void startListening() {
   if (!cardReady && !mountCard()) {
-    say(ui::kProblem, "No SD card");
-    return;
+    return;  // the lamp on TAPE says NO CARD: no notice as well (Jens)
   }
   loadNextIndex();
   // Never write over a take that is already there (another card, say). A file
@@ -726,9 +732,9 @@ void loop() {
   // its outcome when it ends.
   static bool wasSending = false;
   dropsync::service();
-  if (dropsync::busy()) {
-    say(ui::kSending, "%s", dropsync::fileName());
-  } else if (wasSending) {
+  // A take being sent shows whenever nothing else is waiting to be read.
+  notices.background(dropsync::busy() ? ui::kSending : ui::kQuiet, dropsync::fileName());
+  if (wasSending && !dropsync::busy()) {
     if (dropsync::failed()) {
       say(ui::kProblem, "%s", dropsync::status());
     } else {
@@ -762,8 +768,9 @@ void loop() {
   view.clipped = clippedAt && now - clippedAt < 1000;
   view.threshold = loudLevel.load();
   view.gainDb = gainStep * 6;
-  view.notice = notice;
-  view.noticeKind = noticeKind;
+  const Notice& notice = notices.current(millis());
+  view.notice = notice.words;
+  view.noticeKind = (ui::Notice)notice.kind;
   view.progress = dropsync::percent();
   ui::draw(view);
   delay(1);

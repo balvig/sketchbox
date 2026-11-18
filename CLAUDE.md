@@ -377,11 +377,38 @@ several ideas): the line under the meter is an icon, a few words, and
 while a take is being sent a bar in place of the percentage. Icons are 9 x
 7 pixels (`drawNotice` in ui.cpp), on the same seven rows as the capitals
 and the bar. Kinds (`ui::Notice`): saved (green tick, "TAKE011 12.4 S"),
-sending (arrow, name, bar), sent (cloud), too short (grey cross),
-recovered (heart), problem (red triangle, red words). Words are white;
+sending (arrow, name, bar), sent (heart in the accent colour; Jens),
+too short (grey cross), recovered (green tick), problem (red triangle,
+red words). A new notice slides up into place; the one before it first
+slides down and away, after at least 1.2 s on show (Jens). For that the
+strip has an off-screen copy of 158 x 10 pixels, 3 KB, the one exception
+to "no sprites": watch the Basic's free memory during uploads. If it
+cannot be allocated, notices just appear. Words are white;
 only problems are red. The recorder sets them with `say(kind, ...)` in
 main.cpp; dropsync gained `fileName()` and `failed()` for it. Seen in the
 simulator only; built for both cores, not yet flashed.
+
+Notices take turns (18 Nov 2026, after Jens asked what happens when two
+things happen at once): before, the newest notice simply replaced the one
+there, and an upload's progress replaced everything on every pass of the
+loop, so "saved" was never seen when online and "too short" never during
+an upload. Now `lib/recorder/notices.h` (11 tests): each thing that
+happens is shown for at least 2 s before the next, up to four wait, the
+last one slides away by itself after 5 s (Jens; problems too). A missing
+card has no notice at all, only the NO CARD lamp (Jens); a take being sent is the background, shown when nothing is
+waiting and again after an interruption. Starting a take still clears
+them. Built for both cores, 45 tests pass, not yet flashed.
+
+Tried by Jens on the Basic (18 Nov 2026, evening), all reported good, in
+his words "all good" to this list: a take of 10 s or more recorded and
+listened to (after the audio path was moved into lib/ and the 2 s flush
+added); the notices sliding through saved, sending with its bar, and sent,
+with the upload completing; a take switched off mid-way coming back as
+recovered and playing; the hotspot opening from RECONNECTING and closing
+on backing out; the gain surviving a restart; no speaker crackle when
+changing screens. This supersedes the "not yet flashed / not yet tried"
+remarks in the sections above from the same day. Not measured: the
+dropped-frames figure with the flush (nobody read the log during his take).
 
 Next, in order: more comments from Jens on the screens, if any. On the Fire, repeat the upload test alone
 and during a take. Since the audio driver's buffers were shrunk, a take on

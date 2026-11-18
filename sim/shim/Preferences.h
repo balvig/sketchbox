@@ -20,6 +20,7 @@ class Preferences {
     return found == values().end() ? fallback : std::stoi(found->second);
   }
   void remove(const char* key) { values().erase(key); }
+  bool isKey(const char* key) { return values().count(key) > 0; }
 
  private:
   static std::map<std::string, std::string>& values() {

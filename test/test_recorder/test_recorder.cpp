@@ -7,6 +7,7 @@
 #include "byte_ring.h"
 #include "held_blocks.h"
 #include "loud_steps.h"
+#include "notices.h"
 #include "take_rules.h"
 #include "wav_header.h"
 
@@ -304,6 +305,142 @@ void test_wav_repair_claims_all_the_audio_in_whole_samples() {
   TEST_ASSERT_EQUAL_UINT32(1000, wav::audioBytes(1045));  // half a sample dropped
 }
 
+// ---- Which notice shows when things happen close together ----
+
+enum { kSaved = 1, kSending, kSent, kSkipped, kProblem };
+
+void expectNotice(Notices& notices, uint32_t now, int kind, const char* words) {
+  const Notice& notice = notices.current(now);
+  TEST_ASSERT_EQUAL_INT(kind, notice.kind);
+  TEST_ASSERT_EQUAL_STRING(words, notice.words);
+}
+
+void test_notice_nothing_to_show_at_first() {
+  Notices notices;
+  expectNotice(notices, 0, 0, "");
+}
+
+void test_notice_goes_by_itself_after_five_seconds() {
+  Notices notices;
+  notices.say(kSaved, "take011 12.4 s", 1000);
+  expectNotice(notices, 1000, kSaved, "take011 12.4 s");
+  expectNotice(notices, 5999, kSaved, "take011 12.4 s");
+  expectNotice(notices, 6000, 0, "");
+  expectNotice(notices, 600000, 0, "");
+}
+
+void test_notice_that_went_can_be_said_again() {
+  Notices notices;
+  notices.say(kProblem, "No SD card", 1000);
+  expectNotice(notices, 1000, kProblem, "No SD card");
+  expectNotice(notices, 6000, 0, "");
+  notices.say(kProblem, "No SD card", 9000);
+  expectNotice(notices, 9000, kProblem, "No SD card");
+}
+
+void test_notices_at_the_same_moment_take_turns() {
+  // A take is saved and the next sound is too short, one right after the other.
+  Notices notices;
+  notices.say(kSaved, "take011 12.4 s", 1000);
+  notices.say(kSkipped, "Too short", 1000);
+  expectNotice(notices, 1000, kSaved, "take011 12.4 s");
+  expectNotice(notices, 2999, kSaved, "take011 12.4 s");
+  expectNotice(notices, 3000, kSkipped, "Too short");
+  expectNotice(notices, 7999, kSkipped, "Too short");  // its five seconds count from when it showed
+  expectNotice(notices, 8000, 0, "");
+}
+
+void test_notice_saved_is_read_before_sending_takes_over() {
+  // Online, the upload starts in the same moment the take is saved.
+  Notices notices;
+  notices.say(kSaved, "take011 12.4 s", 1000);
+  notices.background(kSending, "take011");
+  expectNotice(notices, 1000, kSaved, "take011 12.4 s");
+  expectNotice(notices, 2900, kSaved, "take011 12.4 s");
+  expectNotice(notices, 3000, kSending, "take011");
+  expectNotice(notices, 9000, kSending, "take011");
+}
+
+void test_notice_during_sending_interrupts_and_sending_comes_back() {
+  Notices notices;
+  notices.background(kSending, "take011");
+  expectNotice(notices, 1000, kSending, "take011");
+  notices.say(kSkipped, "Too short", 5000);
+  expectNotice(notices, 5000, kSkipped, "Too short");
+  expectNotice(notices, 6999, kSkipped, "Too short");
+  expectNotice(notices, 7000, kSending, "take011");
+}
+
+void test_notice_sent_follows_when_sending_ends() {
+  Notices notices;
+  notices.background(kSending, "take011");
+  expectNotice(notices, 1000, kSending, "take011");
+  notices.background(0, "");
+  notices.say(kSent, "take011 sent", 9000);
+  expectNotice(notices, 9000, kSent, "take011 sent");
+  expectNotice(notices, 13999, kSent, "take011 sent");
+  expectNotice(notices, 14000, 0, "");
+}
+
+void test_notice_what_was_interrupted_does_not_come_back_after_sending() {
+  // Saved, then sending for a while, and the upload goes on: "saved" is over.
+  Notices notices;
+  notices.say(kSaved, "take011 12.4 s", 1000);
+  notices.background(kSending, "take011");
+  expectNotice(notices, 1000, kSaved, "take011 12.4 s");
+  expectNotice(notices, 4000, kSending, "take011");
+  notices.background(0, "");
+  expectNotice(notices, 5000, 0, "");
+}
+
+void test_notice_said_twice_in_a_row_is_shown_once() {
+  Notices notices;
+  notices.say(kProblem, "No SD card", 1000);
+  notices.say(kProblem, "No SD card", 1100);
+  notices.say(kSaved, "take011 12.4 s", 1200);
+  expectNotice(notices, 1200, kProblem, "No SD card");
+  expectNotice(notices, 3200, kSaved, "take011 12.4 s");
+  expectNotice(notices, 5200, kSaved, "take011 12.4 s");
+}
+
+void test_notice_clear_forgets_what_happened_but_not_the_sending() {
+  Notices notices;
+  notices.say(kSaved, "take011 12.4 s", 1000);
+  notices.say(kSkipped, "Too short", 1000);
+  notices.clear();
+  expectNotice(notices, 1000, 0, "");
+  notices.background(kSending, "take011");
+  notices.say(kProblem, "Card error", 2000);
+  notices.clear();
+  expectNotice(notices, 2000, kSending, "take011");
+}
+
+void test_notice_with_too_many_waiting_the_oldest_gives_way() {
+  Notices notices;
+  notices.say(kSaved, "one", 0);
+  expectNotice(notices, 0, kSaved, "one");
+  notices.say(kSaved, "two", 0);
+  notices.say(kSaved, "three", 0);
+  notices.say(kSaved, "four", 0);
+  notices.say(kSaved, "five", 0);
+  notices.say(kSaved, "six", 0);  // room for four waiting: "two" gives way
+  expectNotice(notices, 2000, kSaved, "three");
+  expectNotice(notices, 4000, kSaved, "four");
+  expectNotice(notices, 6000, kSaved, "five");
+  expectNotice(notices, 8000, kSaved, "six");
+  expectNotice(notices, 13000, 0, "");
+}
+
+void test_notice_works_when_the_clock_wraps() {
+  // millis() starts again from 0 after 49 days.
+  Notices notices;
+  notices.say(kSaved, "one", 0xFFFFFF00u);
+  notices.say(kSkipped, "two", 0xFFFFFF00u);
+  expectNotice(notices, 0xFFFFFF00u, kSaved, "one");
+  expectNotice(notices, 0xFFFFFF00u + 1000, kSaved, "one");
+  expectNotice(notices, 0xFFFFFF00u + 2000, kSkipped, "two");  // past the wrap
+}
+
 // ---- The threshold steps ----
 
 void test_threshold_steps_up_and_down_through_the_choices() {
@@ -357,6 +494,18 @@ int main() {
   RUN_TEST(test_wav_header_holds_a_long_take);
   RUN_TEST(test_wav_file_without_its_header_is_told_apart);
   RUN_TEST(test_wav_repair_claims_all_the_audio_in_whole_samples);
+  RUN_TEST(test_notice_nothing_to_show_at_first);
+  RUN_TEST(test_notice_goes_by_itself_after_five_seconds);
+  RUN_TEST(test_notice_that_went_can_be_said_again);
+  RUN_TEST(test_notices_at_the_same_moment_take_turns);
+  RUN_TEST(test_notice_saved_is_read_before_sending_takes_over);
+  RUN_TEST(test_notice_during_sending_interrupts_and_sending_comes_back);
+  RUN_TEST(test_notice_sent_follows_when_sending_ends);
+  RUN_TEST(test_notice_what_was_interrupted_does_not_come_back_after_sending);
+  RUN_TEST(test_notice_said_twice_in_a_row_is_shown_once);
+  RUN_TEST(test_notice_clear_forgets_what_happened_but_not_the_sending);
+  RUN_TEST(test_notice_with_too_many_waiting_the_oldest_gives_way);
+  RUN_TEST(test_notice_works_when_the_clock_wraps);
   RUN_TEST(test_threshold_steps_up_and_down_through_the_choices);
   RUN_TEST(test_threshold_stops_at_the_ends);
   RUN_TEST(test_threshold_remembered_value_becomes_one_of_the_choices);
