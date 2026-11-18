@@ -292,8 +292,20 @@ is kept were moved out of `src/main.cpp` into `lib/take_rules/take_rules.h`
 code; 13 tests in `test/test_take_rules`. The move was meant to change
 nothing; builds for both cores, not yet flashed or tried with a real take. Anything
 else worth testing has to be pulled out of the Arduino code the same way
-first (candidates: threshold steps, meter segments, the SETUP menu, the
-take list).
+first.
+
+More tests the same day (32 in all): `lib/recorder` now holds the buffer
+between capture and card (`byte_ring.h`), the audio held back while
+listening (`held_blocks.h`), the WAV header and the threshold steps, all
+moved out of `src/main.cpp`; tests in `test/test_recorder`, including the
+start of a take with all parts together (numbered blocks in, checked for
+order and gaps), for the Basic's and the Fire's way of starting. One
+behaviour changed: a remembered threshold that is not one of the steps
+becomes the step above it at start-up (before, it was only kept within 2 to
+12). Builds for both cores; not yet flashed or tried with a real take. Not
+tested, by choice: drawing, the meter, Dropbox, the take list. The SETUP
+menu would be worth it but is mixed in with drawing and needs separating
+first.
 
 Next, in order: more comments from Jens on the screens, if any. On the Fire, repeat the upload test alone
 and during a take. Since the audio driver's buffers were shrunk, a take on

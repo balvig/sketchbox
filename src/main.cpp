@@ -20,9 +20,13 @@
 #include <atomic>
 
 #include "config.h"
+#include "byte_ring.h"
 #include "dropsync.h"
+#include "held_blocks.h"
+#include "loud_steps.h"
 #include "take_rules.h"
 #include "takelist.h"
+#include "wav_header.h"
 #include "ui.h"
 
 namespace {
@@ -32,7 +36,7 @@ constexpr size_t kBlockFrames = 256;  // one read from the codec, about 6 ms
 constexpr size_t kBlockBytes = kBlockFrames * 4;  // as read: 16-bit stereo
 constexpr size_t kMonoBytes = kBlockFrames * 2;   // as kept: the left channel
 constexpr size_t kWriteBytes = 4096;  // one write to the card
-constexpr size_t kHeaderSize = 44;
+using wav::kHeaderSize;
 constexpr uint8_t kModuleAddress = 0x33;  // the module's own controller
 constexpr uint8_t kCodecAddress = 0x10;   // the ES8388 itself
 constexpr uint32_t kI2cHz = 400000;
@@ -48,9 +52,8 @@ constexpr uint32_t kDriverBufferMs = kDriverBuffers * kDriverBufferFrames * 1000
 // How loud counts as sound: set on the SETUP screen, in these steps (percent
 // of full scale, about -34 to -18 dB), and remembered. config.h has the
 // level a new device starts with.
-constexpr int kLoudSteps[] = {2, 3, 4, 6, 8, 12};
 std::atomic<int> loudPercent{config::kLoudPercent};
-std::atomic<int> loudLevel{32768 * config::kLoudPercent / 100};  // the same, as a sample value
+std::atomic<int> loudLevel{loud_steps::level(config::kLoudPercent)};  // the same, as a sample value
 constexpr uint32_t kSilenceFrames = kSampleRate * config::kSilenceMs / 1000;
 constexpr uint32_t kTailFrames = kSampleRate * config::kTailMs / 1000;
 constexpr uint32_t kShortestFrames = kSampleRate * config::kShortestMs / 1000;
@@ -62,10 +65,8 @@ M5ModuleAudio module(I2S_NUM_1);
 
 // Audio waits here between the capture task and the card. Sizes are powers of
 // two so the byte counters below can simply run on and wrap.
-uint8_t* ring = nullptr;
-size_t ringSize = 0;
-std::atomic<uint32_t> written{0};  // bytes put in, by the capture task
-std::atomic<uint32_t> drained{0};  // bytes taken out, by the main loop
+// (lib/recorder, which has tests.)
+ByteRing ring;  // put in by the capture task, taken out by the main loop
 
 // Disarmed: nothing is recorded. Listening: a file is open and waiting for
 // sound. Recording: audio is going to the card. Finishing: the take is over
@@ -80,8 +81,8 @@ std::atomic<uint32_t> loudFrames{0};      // how much of the take was loud
 
 // The most recent blocks heard while listening, oldest overwritten first:
 // what goes at the start of a take once it is decided that one has begun.
-int16_t* held = nullptr;
-size_t heldBlocks = 0;      // how many it has room for
+// (lib/recorder, which has tests.) Used by the capture task only.
+HeldBlocks held;
 uint32_t confirmFrames = 0; // how much sound there must be before the take starts
 // Decides when a take starts (lib/take_rules, which has tests). Used by the
 // capture task only, once setup() has given it its settings.
@@ -114,18 +115,11 @@ void raise(std::atomic<uint32_t>& target, uint32_t value) {
 
 // Puts one block of mono audio in the ring for the main loop to write out.
 void keep(const int16_t* mono) {
-  uint32_t w = written.load();
-  uint32_t waiting = w - drained.load();
-  if (ringSize - waiting < kMonoBytes) {
+  if (!ring.put(mono, kMonoBytes)) {
     droppedFrames += kBlockFrames;
     return;
   }
-  size_t at = w & (ringSize - 1);
-  size_t first = min(kMonoBytes, ringSize - at);
-  memcpy(ring + at, mono, first);
-  memcpy(ring, (const uint8_t*)mono + first, kMonoBytes - first);
-  written.store(w + kMonoBytes);
-  raise(ringHighWater, waiting + kMonoBytes);
+  raise(ringHighWater, (uint32_t)ring.waiting());
   keptFrames += kBlockFrames;
 }
 
@@ -139,7 +133,6 @@ void captureTask(void*) {
   static uint8_t block[kBlockBytes];
   static int16_t mono[kBlockFrames];
   static int16_t both[kBlockFrames * 2];
-  size_t heldAt = 0, heldCount = 0;  // where the next block goes; how many are held
   uint32_t lastReadUs = micros();
   for (;;) {
     if (!module.record(block, kBlockBytes)) {
@@ -166,9 +159,7 @@ void captureTask(void*) {
     module.play((const uint8_t*)both, kBlockBytes);
 
     if (current == kListening) {
-      memcpy(held + heldAt * kBlockFrames, mono, kMonoBytes);
-      heldAt = (heldAt + 1) % heldBlocks;
-      if (heldCount < heldBlocks) ++heldCount;
+      held.add(mono);
 
       // The take starts on a loud block once there has been enough sound (at
       // once if confirmFrames is 0). The main loop may disarm at the same
@@ -177,14 +168,14 @@ void captureTask(void*) {
           phase.compare_exchange_strong(current, kRecording)) {
         // Everything since the sound started, and a little before (or as much
         // of it as is still held, if the sound was slow to add up).
-        size_t blocks = min((size_t)listener.blocksToKeep(), heldCount);
+        size_t blocks = min((size_t)listener.blocksToKeep(), held.count());
         for (size_t i = 0; i < blocks; ++i) {
-          keep(held + ((heldAt + heldBlocks - blocks + i) % heldBlocks) * kBlockFrames);
+          keep(held.block(blocks, i));
         }
         lastLoudFrame.store(keptFrames.load());
         loudFrames.store(listener.loudFrames());
         listener.forget();
-        heldCount = 0;
+        held.forget();
       }
     } else if (current == kRecording) {
       keep(mono);
@@ -197,34 +188,9 @@ void captureTask(void*) {
       }
     } else {
       listener.forget();
-      heldCount = 0;
+      held.forget();
     }
   }
-}
-
-void put16(uint8_t* p, uint16_t v) {
-  p[0] = v;
-  p[1] = v >> 8;
-}
-void put32(uint8_t* p, uint32_t v) {
-  put16(p, v);
-  put16(p + 2, v >> 16);
-}
-
-// Canonical 44-byte header for 16-bit mono PCM.
-void buildHeader(uint8_t* h, uint32_t dataBytes) {
-  memcpy(h, "RIFF", 4);
-  put32(h + 4, 36 + dataBytes);
-  memcpy(h + 8, "WAVEfmt ", 8);
-  put32(h + 16, 16);  // fmt chunk size
-  put16(h + 20, 1);   // PCM
-  put16(h + 22, 1);   // mono
-  put32(h + 24, kSampleRate);
-  put32(h + 28, kSampleRate * 2);  // bytes per second
-  put16(h + 32, 2);                // bytes per frame
-  put16(h + 34, 16);               // bits per sample
-  memcpy(h + 36, "data", 4);
-  put32(h + 40, dataBytes);
 }
 
 bool mountCard() {
@@ -239,19 +205,13 @@ bool mountCard() {
 bool drain(bool everything) {
   static uint8_t chunk[kWriteBytes];
   for (int writes = 0; everything || writes < 8; ++writes) {
-    uint32_t d = drained.load();
-    size_t waiting = written.load() - d;
-    size_t n = min(waiting, kWriteBytes);
-    if (n == 0 || (n < kWriteBytes && !everything)) break;
-    size_t at = d & (ringSize - 1);
-    size_t first = min(n, ringSize - at);
-    memcpy(chunk, ring + at, first);
-    memcpy(chunk + first, ring, n - first);
+    size_t waiting = ring.waiting();
+    if (waiting == 0 || (waiting < kWriteBytes && !everything)) break;
+    size_t n = ring.take(chunk, kWriteBytes);
     uint32_t startedMs = millis();
     // The ESP32 is little-endian, as WAV requires.
     if (take.write(chunk, n) != n) return false;
     slowestWriteMs = max(slowestWriteMs, (uint32_t)(millis() - startedMs));
-    drained.store(d + n);
     takeBytes += n;
   }
   return true;
@@ -310,8 +270,7 @@ void startListening() {
   takeBytes = 0;
   takeStartedMs = 0;
   slowestWriteMs = 0;
-  written.store(0);
-  drained.store(0);
+  ring.clear();
   keptFrames.store(0);
   lastLoudFrame.store(0);
   loudFrames.store(0);
@@ -337,7 +296,7 @@ void finishTake() {
   if (ok && keepFrames > 0) {
     uint32_t keepBytes = keepFrames * 2;
     uint8_t header[kHeaderSize];
-    buildHeader(header, keepBytes);
+    wav::buildHeader(header, keepBytes, kSampleRate);
     ok = take.seek(0) && take.write(header, kHeaderSize) == kHeaderSize;
     take.close();
     // Cut the silence off the end. The card is mounted at /sd.
@@ -350,7 +309,7 @@ void finishTake() {
                   "slowest write %u ms, longest capture gap %u ms\n",
                   takeName, keepBytes / 2.0 / kSampleRate, loud / (float)kSampleRate,
                   cut ? "" : " (silence not cut off)",
-                  droppedFrames.load(), ringHighWater.load(), (unsigned)ringSize, slowestWriteMs,
+                  droppedFrames.load(), ringHighWater.load(), (unsigned)ring.size(), slowestWriteMs,
                   longestGapUs.load() / 1000);
     ++nextIndex;
     settings.putInt("next", nextIndex);
@@ -531,14 +490,11 @@ void act(ui::Action action) {
       break;
     case ui::kThresholdUp:
     case ui::kThresholdDown: {
-      // One step along kLoudSteps, stopping at the ends.
-      int count = sizeof(kLoudSteps) / sizeof(kLoudSteps[0]);
-      int at = 0;
-      while (at < count - 1 && kLoudSteps[at] < loudPercent.load()) ++at;
-      at = constrain(at + (action == ui::kThresholdUp ? 1 : -1), 0, count - 1);
-      loudPercent.store(kLoudSteps[at]);
-      loudLevel.store(32768 * kLoudSteps[at] / 100);
-      settings.putInt("loud", kLoudSteps[at]);
+      // One step along the choices, stopping at the ends.
+      int percent = loud_steps::step(loudPercent.load(), action == ui::kThresholdUp ? 1 : -1);
+      loudPercent.store(percent);
+      loudLevel.store(loud_steps::level(percent));
+      settings.putInt("loud", percent);
       break;
     }
     case ui::kRemember:
@@ -550,7 +506,7 @@ void act(ui::Action action) {
       applyGain();
       if (loudBefore != loudPercent.load()) {
         loudPercent.store(loudBefore);
-        loudLevel.store(32768 * loudBefore / 100);
+        loudLevel.store(loud_steps::level(loudBefore));
         settings.putInt("loud", loudBefore);
       }
       break;
@@ -602,32 +558,37 @@ void setup() {
   M5.In_I2C.bitOn(0x75, 0x01, 0x20, 100000);
   ui::begin();
   settings.begin("sketchbox");
-  loudPercent.store(constrain(settings.getInt("loud", config::kLoudPercent), kLoudSteps[0], 12));
-  loudLevel.store(32768 * loudPercent.load() / 100);
+  loudPercent.store(loud_steps::valid(settings.getInt("loud", config::kLoudPercent)));
+  loudLevel.store(loud_steps::level(loudPercent.load()));
 
   // 2 MB (24 s of audio) with PSRAM. Without, only 16 KB (a fifth of a
   // second): the upload stalls when less than roughly 50 KB of memory is free
   // while it runs, and 32 KB here was already too much (see CLAUDE.md).
+  size_t ringSize = 0, heldBlocks = 0;
+  uint8_t* ringStorage = nullptr;
+  int16_t* heldStorage = nullptr;
   if (psramFound()) {
     ringSize = 1 << 21;
-    ring = (uint8_t*)ps_malloc(ringSize);
+    ringStorage = (uint8_t*)ps_malloc(ringSize);
   } else {
     ringSize = 1 << 14;
-    ring = (uint8_t*)malloc(ringSize);
+    ringStorage = (uint8_t*)malloc(ringSize);
   }
-  if (!ring) halt("No memory for the buffer");
+  if (!ringStorage) halt("No memory for the buffer");
+  ring.begin(ringStorage, ringSize);
 
   // Room to hold a sound back until it has proved long enough: the longest
   // case is a short sound, almost kSilenceFrames of quiet, then more sound.
   if (config::kWaitBeforeStarting && psramFound()) {
     confirmFrames = kShortestFrames;
     heldBlocks = kLeadBlocks + (confirmFrames + kSilenceFrames) / kBlockFrames + 2;
-    held = (int16_t*)ps_malloc(heldBlocks * kMonoBytes);
+    heldStorage = (int16_t*)ps_malloc(heldBlocks * kMonoBytes);
   } else {
     heldBlocks = kLeadBlocks + 1;
-    held = (int16_t*)malloc(heldBlocks * kMonoBytes);
+    heldStorage = (int16_t*)malloc(heldBlocks * kMonoBytes);
   }
-  if (!held) halt("No memory to hold audio");
+  if (!heldStorage) halt("No memory to hold audio");
+  held.begin(heldStorage, heldBlocks, kBlockFrames);
   listener.begin({(uint32_t)kBlockFrames, kSilenceFrames, confirmFrames, (uint32_t)kLeadBlocks});
 
   if (!M5.In_I2C.scanID(kModuleAddress)) halt("Module Audio not found");
