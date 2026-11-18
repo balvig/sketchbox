@@ -129,8 +129,8 @@ void cloudShape(int x, int y, Colour colour) {
 }
 
 void drawCloud(bool linked) {
-  lcd.fillRect(241, 3, 21, 14, kBlack);
-  cloudShape(243, 4, linked ? kInk : kDim);
+  lcd.fillRect(241, 3, 20, 14, kBlack);
+  cloudShape(243, 4, linked ? kInk : kFaint);
   if (!linked) lcd.drawLine(243, 16, 259, 4, kRed);
 }
 
