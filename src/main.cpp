@@ -549,11 +549,49 @@ ui::Action serialCommand() {
 }
 #endif
 
+// Deleting the uploaded recordings from the card (asked for on FILES): one
+// file per pass of the main loop, so that nothing else waits for the card,
+// and not during a take.
+bool clearing = false;
+int cleared = 0;
+
+void clearStep() {
+  char path[40] = "";
+  File folder = SD.open("/sent");
+  for (File file = folder.openNextFile(); file; file = folder.openNextFile()) {
+    const char* name = file.name();
+    if (name[0] == '/') ++name;
+    // Only recordings: anything else someone put there is left alone.
+    bool recording = !file.isDirectory() && take_name::number(name) > 0 && strlen(name) < 30;
+    if (recording) snprintf(path, sizeof(path), "/sent/%s", name);
+    file.close();
+    if (recording) break;
+  }
+  folder.close();
+  if (path[0] && SD.remove(path)) {
+    ++cleared;
+    return;
+  }
+  // None left, or one that would not go (and would be found again for ever).
+  clearing = false;
+  if (path[0]) {
+    say(ui::kProblem, "Could not clear card");
+  } else {
+    say(ui::kCleared, "%d cleared", cleared);
+  }
+  Serial.printf("card: %d uploaded recordings deleted%s\n", cleared, path[0] ? ", then one would not go" : "");
+  takelist::refresh();
+}
+
 void act(ui::Action action) {
   static int gainBefore = 0, loudBefore = config::kLoudPercent;  // for cancelling a change
   switch (action) {
     case ui::kArm:
       toggleArmed();
+      break;
+    case ui::kClearUploaded:
+      clearing = true;
+      cleared = 0;
       break;
     case ui::kThresholdUp:
     case ui::kThresholdDown: {
@@ -676,6 +714,9 @@ void setup() {
   // meant for speech. Off: it would pump music and lift the noise in quiet
   // passages. (ADC control 10, bits 7-6, per the ES8388 datasheet.)
   M5.In_I2C.bitOff(kCodecAddress, ES8388_ADCCONTROL10, 0xC0, kI2cHz);
+  // Without the remembered gain at first: see the settling below.
+  int wantedGain = gainStep;
+  gainStep = 0;
   applyGain();
   module.setMicAdcVolume(100);  // digital level: 0 dB
   module.setBitsSample(ES_MODULE_ADC_DAC, BIT_LENGTH_16BITS);
@@ -705,12 +746,31 @@ void setup() {
   // The codec thumps when it is switched on, loudly enough to start a take.
   // Wait until the input has been quiet for half a second (3 s at most, in
   // case something is already playing) before listening.
-  uint32_t began = millis(), quietSince = began;
-  while (millis() - began < 3000 && millis() - quietSince < 500) {
-    delay(20);
-    if (peak.exchange(0) >= loudLevel.load()) quietSince = millis();
+  auto settle = [](const char* when) {
+    uint32_t began = millis(), quietSince = began;
+    int loudest = 0;
+    while (millis() - began < 3000 && millis() - quietSince < 500) {
+      delay(20);
+      int heard = peak.exchange(0);
+      loudest = max(loudest, heard);
+      if (heard >= loudLevel.load()) quietSince = millis();
+    }
+    bool quiet = millis() - quietSince >= 500;
+    Serial.printf("input %s after %u ms %s (loudest %d, threshold %d)\n", quiet ? "settled" : "still loud",
+                  (unsigned)(millis() - began), when, loudest, loudLevel.load());
+  };
+  settle("at 0 dB");
+  // The remembered gain only now: with it on from the start the thump is
+  // that much louder and outlasts the wait (seen 19 Nov 2026, the day after
+  // the gain began to be remembered: takes started at switch-on again).
+  // Changing the gain can click, so wait once more.
+  if (wantedGain > 0) {
+    gainStep = wantedGain;
+    applyGain();
+    char when[24];
+    snprintf(when, sizeof(when), "at +%d dB", gainStep * 6);
+    settle(when);
   }
-  Serial.printf("input settled after %u ms\n", (unsigned)(millis() - began));
   if (armed) startListening();
 }
 
@@ -733,6 +793,7 @@ void loop() {
     if (!drain(false)) phase.store(kFinishing);  // card error: finishTake reports it
   }
   if (phase.load() == kFinishing) finishTake();
+  if (clearing && phase.load() != kRecording) clearStep();
   // Dropbox syncing. An upload's progress is the notice while it runs, and
   // its outcome when it ends.
   static bool wasSending = false;
@@ -743,7 +804,7 @@ void loop() {
     if (dropsync::failed()) {
       say(ui::kProblem, "%s", dropsync::status());
     } else {
-      say(ui::kSent, "%s sent", dropsync::fileName());
+      say(ui::kSent, "%s uploaded", dropsync::fileName());
     }
     takelist::refresh();
   }
@@ -777,6 +838,8 @@ void loop() {
   view.notice = notice.words;
   view.noticeKind = (ui::Notice)notice.kind;
   view.progress = dropsync::percent();
+  view.clearing = clearing;
+  view.cleared = cleared;
   ui::draw(view);
   delay(1);
 }

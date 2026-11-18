@@ -429,6 +429,58 @@ carries on from the same counter. In the code and in these notes a
 recording is still "a take". Older sections above that say takeNNN.wav
 describe the name as it was.
 
+Clearing the card, and "uploaded" (18 Nov 2026, Jens): a recording that
+has reached Dropbox is called UPLOADED on the screens, not "sent" (the
+card's folder is still `/sent`, and so are names in the code). On FILES,
+holding the middle button asks whether to delete the uploaded recordings
+from the card; a press then does it, anything else cancels. The question
+is short (Jens: less wordy, but also less ornament; a drawn memory card
+and cloud were tried and dropped): the number of uploaded sketches in the
+counter's big digits, "DELETE FROM CARD?", and a line for those still
+waiting, which are kept; while deleting, the number counts down. Jens accepted
+that the hold is hidden "for now": making it visible is an open question
+(ideas offered: a summary line saying HOLD TO CLEAR, a CARD page after the
+list, a cursor in the list). The deleting is `clearStep` in main.cpp: one
+file of `/sent` per loop pass, recordings only, paused during a take;
+those not yet uploaded are never touched. Seen in the simulator only.
+
+FILES is a list you go into (18 Nov 2026, Jens; the hidden hold "doesn't
+feel quite right"): no pages any more. A press of the middle button goes
+into the list, as on SETUP: left and right move a mark up and down, round
+at the ends, the rows scroll, the middle label is the marked row's name,
+and holding comes back out. After the last recording is a row CLEAR
+UPLOADED with the number of them; pressing the middle button on it asks
+the question described above, answered NO with the left button and YES
+with the right (Jens); the middle button also puts it away. From the top of the list it is one press
+up. Pressing on a recording does nothing yet. This replaces holding the
+middle button on FILES. Seen in the simulator only.
+
+Takes at switch-on again (19 Nov 2026, Jens: it "starts recording when
+powered on again", and a pop from the built-in speaker at switch-on). Not
+diagnosed: the device was not on USB. First guess, WRONG: that the gain,
+remembered since the day before, made the codec's switch-on thump outlast
+the 3 s wait. Jens's gain was at 0 dB. The cause is still unknown; the log
+now also says when each take started and at what level. Changed on that
+guess, and kept because it is right for a raised gain anyway: the codec
+starts at 0 dB, the wait runs, then the remembered gain is applied and the
+wait runs again; the log line now gives the loudest level heard and says
+"still loud" if the wait ran out. Built, not flashed, not confirmed. If it
+still happens, read that log line while Jens switches it on with USB
+attached. The speaker pop is not looked into: the amplifier is powered
+before the firmware runs, so some pop may be the hardware's; GPIO25 going
+from floating to low when the firmware starts could add to it.
+
+Not reproduced (19 Nov 2026): three switch-ons on battery with the logging
+build, no take started; the thump peaked at about 2040 against a threshold
+of 1310 (or was absent), and the wait ended 0.5 to 0.7 s later each time.
+Cause of Jens's sighting still unknown. The temporary logging to the card
+is removed again (Jens: "maybe it's fine"), and so is its file. What
+stays: the remembered gain is applied only after the start-up wait, and
+the "input settled" log line gives the loudest level heard. If it comes
+back, the way to catch it is to write the first minute's log lines to a
+file on the card and print it at the next start: a real switch-on cannot
+be watched over USB, because on USB power the device never switches off.
+
 Next, in order: more comments from Jens on the screens, if any. On the Fire, repeat the upload test alone
 and during a take. Since the audio driver's buffers were shrunk, a take on
 the Basic recorded with no dropped frames and a longest capture gap of 5 ms;

@@ -43,7 +43,7 @@ const char* syncStatus = "Sent sketch011.wav";
 int takes = 11;
 extern ui::Recorder recorder;
 void say(ui::Notice kind, const char* words);
-ui::Recorder recorder = {ui::Recorder::kReady, true, 12, 0, 0, false, 1310, 0, "", ui::kQuiet, 0};
+ui::Recorder recorder = {ui::Recorder::kReady, true, 12, 0, 0, false, 1310, 0, "", ui::kQuiet, 0, false, 0};
 bool sound = false;  // a made-up signal on the input
 
 void say(ui::Notice kind, const char* words) {
@@ -131,6 +131,10 @@ namespace sim {
 void act(ui::Action action) {
   static int gainBefore = 0;
   switch (action) {
+    case ui::kClearUploaded:
+      takes = min(takes, 2);  // the two still waiting are kept
+      say(ui::kCleared, "9 cleared");
+      break;
     case ui::kArm:
       recorder.state = recorder.state == ui::Recorder::kOff ? ui::Recorder::kReady : ui::Recorder::kOff;
       break;
@@ -211,9 +215,16 @@ const Scene kScenes[] = {
     {"code-link-dropbox", [] { linked = false; syncStatus = ""; }, "cbcb"},
     {"code-dropbox-linked", nullptr, "cbcb"},
     {"files", nullptr, "a"},
-    {"files-page-2", nullptr, "ab"},
+    {"files-in-list", nullptr, "abcc"},
+    {"files-scrolled", nullptr, "abcccccccccc"},
+    {"files-clear-row", nullptr, "aba"},
     {"files-few", [] { takes = 3; }, "a"},
     {"files-empty", [] { takes = 0; }, "a"},
+    {"files-clear", nullptr, "abab"},
+    {"files-clear-nothing", [] { takes = 2; }, "abab"},
+    {"files-cleared", nullptr, "ababc"},
+    {"files-clearing", [] { recorder.clearing = true; recorder.cleared = 4; }, "a"},
+    {"tape-cleared", [] { say(ui::kCleared, "9 cleared"); }, ""},
 };
 
 void press(char key) {
@@ -222,7 +233,7 @@ void press(char key) {
   if (key == 'c') act(ui::press(2, false));
   if (key == 'h') act(ui::press(1, true));
   if (key == 'n') {  // the notice changes: the old one slides away, the new one in
-    say(ui::kSent, "sketch011 sent");
+    say(ui::kSent, "sketch011 uploaded");
     return;
   }
   frames(key == 'w' ? 200 : 10);

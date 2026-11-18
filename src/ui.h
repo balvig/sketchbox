@@ -24,6 +24,7 @@ enum Action {
   kThresholdDown,
   kRemember,  // a setting is about to be changed: note the gain and threshold
   kRestore,   // the change was cancelled: put them back as noted
+  kClearUploaded,  // delete the uploaded recordings from the card
 };
 
 // What kind of thing the notice on TAPE is about: each has an icon.
@@ -35,6 +36,7 @@ enum Notice {
   kSkipped,    // a take was too short to keep
   kRecovered,  // a take cut off by switching off was put right
   kProblem,    // something went wrong
+  kCleared,    // the uploaded recordings were deleted from the card
 };
 
 // What the recorder is doing, as the screens show it.
@@ -50,6 +52,8 @@ struct Recorder {
   const char* notice;  // the last thing that happened, in a few words (22 letters at most)
   Notice noticeKind;
   int progress;        // percent, while noticeKind is kSending
+  bool clearing;       // uploaded recordings are being deleted from the card
+  int cleared;         // how many so far
 };
 
 void begin();
