@@ -105,7 +105,16 @@ uint32_t slowestWriteMs = 0;
 bool cardReady = false;
 Preferences settings;
 int gainStep = 0;  // 0 to 4, in steps of 6 dB
-char notice[27] = "";
+char notice[27] = "";  // the last thing that happened, for the TAPE screen
+ui::Notice noticeKind = ui::kQuiet;
+
+void say(ui::Notice kind, const char* format, ...) {
+  va_list arguments;
+  va_start(arguments, format);
+  vsnprintf(notice, sizeof(notice), format, arguments);
+  va_end(arguments);
+  noticeKind = kind;
+}
 
 void raise(std::atomic<int>& target, int value) {
   if (value > target.load()) target.store(value);
@@ -222,7 +231,7 @@ void repairTakes() {
     file.close();
     Serial.printf("%s: was left unfinished, %s (%.1f s)\n", found[i] + 1, ok ? "repaired" : "could not be repaired",
                   bytes / 2.0f / kSampleRate);
-    if (ok) snprintf(notice, sizeof(notice), "Recovered %.8s", found[i] + 1);
+    if (ok) say(ui::kRecovered, "%.7s recovered", found[i] + 1);
   }
 }
 
@@ -292,7 +301,7 @@ void loadNextIndex() {
 // now, not when sound arrives, so that nothing has to wait for the card then.
 void startListening() {
   if (!cardReady && !mountCard()) {
-    strcpy(notice, "No SD card");
+    say(ui::kProblem, "No SD card");
     return;
   }
   loadNextIndex();
@@ -306,7 +315,7 @@ void startListening() {
   take = SD.open(path, FILE_WRITE);
   uint8_t header[kHeaderSize] = {};  // filled in when the take ends
   if (!take || take.write(header, kHeaderSize) != kHeaderSize) {
-    strcpy(notice, "Card write failed");
+    say(ui::kProblem, "Card write failed");
     cardReady = false;
     return;
   }
@@ -347,8 +356,11 @@ void finishTake() {
     char full[32];
     snprintf(full, sizeof(full), "/sd%s", path);
     bool cut = truncate(full, kHeaderSize + keepBytes) == 0;
-    snprintf(notice, sizeof(notice), ok ? "Saved %.8s %.1f s" : "Card error: take cut?", takeName,
-             keepBytes / 2.0f / kSampleRate);
+    if (ok) {
+      say(ui::kSaved, "%.7s %.1f s", takeName, keepBytes / 2.0f / kSampleRate);
+    } else {
+      say(ui::kProblem, "Card error: take cut?");
+    }
     Serial.printf("%s: %.1f s with %.1f s of sound%s, dropped %u frames, buffer peak %u of %u bytes, "
                   "slowest write %u ms, longest capture gap %u ms\n",
                   takeName, keepBytes / 2.0 / kSampleRate, loud / (float)kSampleRate,
@@ -362,12 +374,12 @@ void finishTake() {
   } else if (!ok) {
     // Leave whatever reached the card; it may be recoverable.
     take.close();
-    strcpy(notice, "Card error");
+    say(ui::kProblem, "Card error");
     Serial.printf("%s: card error after %u bytes\n", takeName, takeBytes);
   } else {
     take.close();
     SD.remove(path);
-    if (frames > 0) strcpy(notice, "Too short: not kept");
+    if (frames > 0) say(ui::kSkipped, "Too short");
     Serial.printf("%s: not kept (%.2f s of sound over %.2f s)\n", takeName, loud / (float)kSampleRate,
                   min(lastLoudFrame.load(), frames) / (float)kSampleRate);
   }
@@ -379,7 +391,7 @@ void finishTake() {
 // The arm button.
 void toggleArmed() {
   armed = !armed;
-  notice[0] = 0;
+  say(ui::kQuiet, "");
   if (armed) {
     if (phase.load() == kDisarmed) startListening();
     return;
@@ -705,7 +717,7 @@ void loop() {
   if (current == kRecording) {
     if (takeStartedMs == 0) {
       takeStartedMs = millis();
-      notice[0] = 0;
+      say(ui::kQuiet, "");
     }
     if (!drain(false)) phase.store(kFinishing);  // card error: finishTake reports it
   }
@@ -714,8 +726,16 @@ void loop() {
   // its outcome when it ends.
   static bool wasSending = false;
   dropsync::service();
-  if (wasSending || dropsync::busy()) strlcpy(notice, dropsync::status(), sizeof(notice));
-  if (wasSending && !dropsync::busy()) takelist::refresh();
+  if (dropsync::busy()) {
+    say(ui::kSending, "%s", dropsync::fileName());
+  } else if (wasSending) {
+    if (dropsync::failed()) {
+      say(ui::kProblem, "%s", dropsync::status());
+    } else {
+      say(ui::kSent, "%s sent", dropsync::fileName());
+    }
+    takelist::refresh();
+  }
   wasSending = dropsync::busy();
   // New Wi-Fi details were saved: end the take properly, then start afresh.
   if (dropsync::restartWanted()) {
@@ -743,6 +763,8 @@ void loop() {
   view.threshold = loudLevel.load();
   view.gainDb = gainStep * 6;
   view.notice = notice;
+  view.noticeKind = noticeKind;
+  view.progress = dropsync::percent();
   ui::draw(view);
   delay(1);
 }

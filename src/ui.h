@@ -26,6 +26,17 @@ enum Action {
   kRestore,   // the change was cancelled: put them back as noted
 };
 
+// What kind of thing the notice on TAPE is about: each has an icon.
+enum Notice {
+  kQuiet,      // nothing to say
+  kSaved,      // a take was kept
+  kSending,    // a take is on its way to Dropbox: shown with a progress bar
+  kSent,       // it got there
+  kSkipped,    // a take was too short to keep
+  kRecovered,  // a take cut off by switching off was put right
+  kProblem,    // something went wrong
+};
+
 // What the recorder is doing, as the screens show it.
 struct Recorder {
   enum State { kOff, kReady, kRecording } state;
@@ -36,7 +47,9 @@ struct Recorder {
   bool clipped;
   int threshold;       // the level that starts a take, same scale
   int gainDb;
-  const char* notice;  // the last thing that happened, may be empty
+  const char* notice;  // the last thing that happened, in a few words (22 letters at most)
+  Notice noticeKind;
+  int progress;        // percent, while noticeKind is kSending
 };
 
 void begin();

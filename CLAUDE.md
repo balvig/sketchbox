@@ -372,6 +372,17 @@ does not drop frames on the Basic (the take's log line has "dropped" and
 "slowest write", which now includes flushes; the 16 KB buffer holds 190
 ms), and that a take switched off mid-way comes back and plays.
 
+Notices on TAPE (18 Nov 2026, Jens picked icons and a progress bar from
+several ideas): the line under the meter is an icon, a few words, and
+while a take is being sent a bar in place of the percentage. Icons are 9 x
+7 pixels (`drawNotice` in ui.cpp), on the same seven rows as the capitals
+and the bar. Kinds (`ui::Notice`): saved (green tick, "TAKE011 12.4 S"),
+sending (arrow, name, bar), sent (cloud), too short (grey cross),
+recovered (heart), problem (red triangle, red words). Words are white;
+only problems are red. The recorder sets them with `say(kind, ...)` in
+main.cpp; dropsync gained `fileName()` and `failed()` for it. Seen in the
+simulator only; built for both cores, not yet flashed.
+
 Next, in order: more comments from Jens on the screens, if any. On the Fire, repeat the upload test alone
 and during a take. Since the audio driver's buffers were shrunk, a take on
 the Basic recorded with no dropped frames and a longest capture gap of 5 ms;

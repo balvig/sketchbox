@@ -23,6 +23,8 @@ char outgoingPath[40] = "";
 uint32_t outgoingLeft = 0;
 uint32_t lookAt = 0;  // when to look for the next file
 char line[27] = "";
+char sendingName[16] = "";  // the file being sent or sent last, without its ending
+bool lastFailed = false;
 int percentSent = -1;  // of the file being sent; -1 when none is
 
 // Finds the ready file with the name that sorts first.
@@ -76,6 +78,7 @@ void carryOn() {
     const char* name = outgoingPath + 1;
     const char* dot = strrchr(name, '.');
     int length = min((int)(dot ? dot - name : strlen(name)), 13);
+    snprintf(sendingName, sizeof(sendingName), "%.*s", length, name);
     if (uploader::state() == uploader::kConnecting) {
       snprintf(line, sizeof(line), "Sending %.*s...", length, name);
     } else {
@@ -86,7 +89,8 @@ void carryOn() {
   }
   outgoing.close();
   percentSent = -1;
-  if (uploader::state() != uploader::kDone) {
+  lastFailed = uploader::state() != uploader::kDone;
+  if (lastFailed) {
     strlcpy(line, uploader::result(), sizeof(line));
     lookAt = millis() + kRetryMs;
     return;
@@ -125,6 +129,10 @@ void lookNow() { lookAt = millis(); }
 bool busy() { return outgoing; }
 
 const char* status() { return line; }
+
+const char* fileName() { return sendingName; }
+
+bool failed() { return lastFailed; }
 
 const char* hint() {
   static char text[27];

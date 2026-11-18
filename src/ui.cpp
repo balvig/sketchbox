@@ -278,11 +278,76 @@ void drawMeter(int level, bool clipped, bool all) {
   lastClipped = clipped;
 }
 
+// ---- The notice: an icon, a few words, and a bar while a take is sent ----
+
+// Icons are 9 wide and 7 high, the height of a capital letter, and sit on the
+// same seven rows as the words beside them.
+typedef const char* Icon[7];
+const Icon kTick = {"........#", ".......##", "#.....##.", "##...##..", ".##.##...", "..###....", "...#....."};
+const Icon kArrowUp = {"....#....", "...###...", "..#####..", ".#######.", "...###...", "...###...", "...###..."};
+const Icon kCloud = {".........", "...###...", ".#######.", "#########", "#########", ".#######.", "........."};
+const Icon kCross = {"##.....##", ".##...##.", "..##.##..", "...###...", "..##.##..", ".##...##.", "##.....##"};
+const Icon kHeart = {".##...##.", "####.####", "#########", "#########", ".#######.", "..#####..", "....#...."};
+const Icon kWarning = {"....#....", "...###...", "...#.#...", "..##.##..", "..#####..", ".###.###.", "#########"};
+
+constexpr int kNoticeX = 162, kNoticeY = 171, kNoticeEnd = 312;
+
+void drawIcon(const Icon& icon, int x, int y, Colour colour) {
+  for (int row = 0; row < 7; ++row) {
+    for (int col = 0; col < 9; ++col) {
+      if (icon[row][col] == '#') lcd.drawPixel(x + col, y + row, colour);
+    }
+  }
+}
+
+void drawNotice(const Recorder& r, bool all) {
+  static char last[28] = "";
+  static int lastKind = -1, lastFill = -1;
+  static Colour lastAccent = 0;
+  char words[sizeof(last)];
+  strlcpy(words, r.noticeKind == kQuiet ? "" : r.notice, min(sizeof(words), (size_t)23));
+  upperCase(words);
+  // The bar takes what room the words leave.
+  int barX = kNoticeX + 14 + (int)strlen(words) * 6 + 6;
+  int barW = kNoticeEnd - barX;
+  bool bar = r.noticeKind == kSending && barW >= 20;
+
+  if (all || r.noticeKind != lastKind || strcmp(words, last) != 0 || accent != lastAccent) {
+    strcpy(last, words);
+    lastKind = r.noticeKind;
+    lastAccent = accent;
+    lastFill = -1;
+    lcd.fillRect(kNoticeX, kNoticeY - 1, 320 - kNoticeX, 10, kBlack);
+    const Icon* icon = nullptr;
+    Colour iconColour = kInk, wordColour = kInk;
+    switch (r.noticeKind) {
+      case kSaved: icon = &kTick; iconColour = kGreen; break;
+      case kSending: icon = &kArrowUp; break;
+      case kSent: icon = &kCloud; break;
+      case kSkipped: icon = &kCross; iconColour = wordColour = kDim; break;
+      case kRecovered: icon = &kHeart; iconColour = accent; break;
+      case kProblem: icon = &kWarning; iconColour = wordColour = kRed; break;
+      default: break;
+    }
+    if (icon) drawIcon(*icon, kNoticeX, kNoticeY, iconColour);
+    smallText(1, wordColour);
+    lcd.drawString(words, kNoticeX + 14, kNoticeY);
+    if (bar) lcd.drawRect(barX, kNoticeY, barW, 7, kDim);
+  }
+  if (bar) {
+    int fill = (barW - 4) * constrain(r.progress, 0, 100) / 100;
+    if (fill != lastFill) {
+      lcd.fillRect(barX + 2, kNoticeY + 2, fill, 3, accent);
+      lcd.fillRect(barX + 2 + fill, kNoticeY + 2, barW - 4 - fill, 3, kBlack);
+      lastFill = fill;
+    }
+  }
+}
+
 void drawTape(const Recorder& r) {
   static Field takeName = {44, 62, 84, 1, true};
   static Field stateName = {186, 49, 126, 2, false};
   static Field labelLine = {96, 128, 38, 1, false};
-  static Field notice = {162, 171, 156, 1, false};
   static int lastState = -1, lastDot = -1;
   static uint32_t lastSeconds = ~0u, turnedAt = 0, meterAt = 0;
   static float angle = 0;
@@ -342,9 +407,7 @@ void drawTape(const Recorder& r) {
   text[0] = 0;
   if (r.gainDb) snprintf(text, sizeof(text), "+%d dB", r.gainDb);
   labelLine.show(text, kDim, fresh);
-  strlcpy(text, r.notice, sizeof(text));
-  upperCase(text);
-  notice.show(text, accent, fresh);
+  drawNotice(r, fresh);
 
   if (fresh || now - meterAt >= 40) {
     meterAt = now;

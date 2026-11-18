@@ -40,18 +40,24 @@ int percent = -1;  // of an upload; -1: none
 bool pageWanted = false;
 const char* syncStatus = "Sent take011.wav";
 int takes = 11;
-ui::Recorder recorder = {ui::Recorder::kReady, true, 12, 0, 0, false, 1310, 0, ""};
+extern ui::Recorder recorder;
+void say(ui::Notice kind, const char* words);
+ui::Recorder recorder = {ui::Recorder::kReady, true, 12, 0, 0, false, 1310, 0, "", ui::kQuiet, 0};
 bool sound = false;  // a made-up signal on the input
+
+void say(ui::Notice kind, const char* words) {
+  recorder.noticeKind = kind;
+  recorder.notice = words;
+}
 
 void tick(uint32_t ms) {
   clockMs += ms;
   // The hotspot takes a few seconds to open.
   if (wifi == kOpening && clockMs - openingAt > 3000) wifi = kHotspot;
   if (percent >= 0) {
-    static char sending[27];
     percent = (clockMs / 300) % 101;
-    snprintf(sending, sizeof(sending), "Sending take011 %d%%", percent);
-    recorder.notice = sending;
+    say(ui::kSending, "take011");
+    recorder.progress = percent;
   }
   if (recorder.state == ui::Recorder::kRecording) recorder.seconds = 754 + (clockMs - 100000) / 1000;
   // Something like music: a level that wanders.
@@ -181,8 +187,12 @@ const Scene kScenes[] = {
     {"tape-recording", [] { recorder.state = ui::Recorder::kRecording; }, ""},
     {"tape-off", [] { recorder.state = ui::Recorder::kOff; }, ""},
     {"tape-gain", [] { recorder.gainDb = 12; sound = true; }, ""},
-    {"tape-notice", [] { recorder.notice = "Saved take011 12.4 s"; }, ""},
-    {"tape-no-card", [] { recorder.cardReady = false; recorder.notice = "No SD card"; }, ""},
+    {"tape-saved", [] { say(ui::kSaved, "take011 12.4 s"); }, ""},
+    {"tape-sent", [] { say(ui::kSent, "take011 sent"); }, ""},
+    {"tape-too-short", [] { say(ui::kSkipped, "Too short"); }, ""},
+    {"tape-recovered", [] { say(ui::kRecovered, "take012 recovered"); }, ""},
+    {"tape-upload-failed", [] { say(ui::kProblem, "No reply from Dropbox"); }, ""},
+    {"tape-no-card", [] { recorder.cardReady = false; say(ui::kProblem, "No SD card"); }, ""},
     {"tape-offline-unlinked", [] { wifi = kReconnecting; linked = false; }, ""},
     {"tape-sending", [] { percent = 0; M5.Power.level = 40; }, ""},
     {"setup", nullptr, "c"},

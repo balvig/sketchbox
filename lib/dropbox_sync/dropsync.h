@@ -38,6 +38,12 @@ bool busy();
 // one ended; empty before the first.
 const char* status();
 
+// The file being sent, or the one sent last: its name without what follows
+// the dot. Empty before the first. And whether the last upload to end failed
+// (status() then says why; it is tried again later).
+const char* fileName();
+bool failed();
+
 // What stands in the way of uploading, in a few words, or empty: the device
 // needs putting on Wi-Fi, or linking to Dropbox, on its own page.
 const char* hint();
