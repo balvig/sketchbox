@@ -268,6 +268,33 @@ choice is gone. Picking either row serves the web page and goes straight to
 its QR code; the page's front links or unlinks Dropbox and `/wifi` changes
 the network. Nothing is unlinked on the device itself any more.
 
+Gain on TAPE (18 Nov, Jens picked it from four mock-ups): the "GAIN x dB"
+row is gone and the meter sits directly under the counter. The gain is a
+third line on the cassette's label, under 44.1 and MONO, in the same dim
+grey, and only when it is not 0 dB.
+
+Pink is the first accent colour and the one a fresh device starts with
+(Jens, 18 Nov); the order is pink, red, orange, yellow, green, blue. The colour is kept in NVS by name (`sketchbox` / `accent`, e.g. "pink"),
+not by its place in the list (Jens, 18 Nov), so the list can be reordered.
+The older key `colour` held a place and is deleted at start-up.
+
+Speaker crackle (18 Nov): Jens heard crackling when changing screens. Most
+likely the built-in speaker: its amplifier is always on and, with the
+speaker switched off in M5Unified, its input GPIO25 floats and picks up the
+display's signals. GPIO25 is now held low at start-up. Written and built,
+not yet flashed or confirmed by Jens; if the crackle is in the headphones
+instead, this is not the cause.
+
+Tests (18 Nov 2026, Jens asked): `pio test -e native` runs on the computer,
+no device needed. The rules for when a take starts, ends and how much of it
+is kept were moved out of `src/main.cpp` into `lib/take_rules/take_rules.h`
+(plain arithmetic, no Arduino) so the firmware and the tests use the same
+code; 13 tests in `test/test_take_rules`. The move was meant to change
+nothing; builds for both cores, not yet flashed or tried with a real take. Anything
+else worth testing has to be pulled out of the Arduino code the same way
+first (candidates: threshold steps, meter segments, the SETUP menu, the
+take list).
+
 Next, in order: more comments from Jens on the screens, if any. On the Fire, repeat the upload test alone
 and during a take. Since the audio driver's buffers were shrunk, a take on
 the Basic recorded with no dropped frames and a longest capture gap of 5 ms;

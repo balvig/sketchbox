@@ -25,17 +25,22 @@ constexpr Colour kRed = rgb(255, 60, 48);
 // The accent, for markers and for things that need doing, is picked on the
 // SETUP screen from these and remembered.
 constexpr Colour kAccents[] = {
-    rgb(255, 122, 0),  // orange
-    rgb(236, 32, 76),  // a cool red
     rgb(255, 90, 170), // pink
+    rgb(236, 32, 76),  // a cool red
+    rgb(255, 122, 0),  // orange
     rgb(255, 210, 0),  // yellow
     rgb(70, 220, 130), // green
     rgb(70, 160, 255), // blue
 };
 constexpr int kAccentCount = sizeof(kAccents) / sizeof(kAccents[0]);
+// Remembered by name, not by place in the list, so that the list can be
+// reordered or added to without changing anyone's colour.
+const char* const kAccentNames[kAccentCount] = {"pink", "red", "orange", "yellow", "green", "blue"};
 int accentIndex = 0;
 Colour accent = kAccents[0];
-Preferences memory;  // "sketchbox", shared with the recorder: the key "colour"
+Preferences memory;  // "sketchbox", shared with the recorder: the key "accent"
+
+void rememberAccent() { memory.putString("accent", kAccentNames[accentIndex]); }
 constexpr Colour kGreen = rgb(70, 220, 130);
 constexpr Colour kBlue = rgb(70, 160, 255);
 
@@ -253,7 +258,7 @@ void drawCassette() {
 }
 
 constexpr int kSegments = 19;
-constexpr int kMeterX = 162, kMeterY = 157, kMeterH = 12;
+constexpr int kMeterX = 162, kMeterY = 149, kMeterH = 12;
 constexpr float kMeterFloorDb = -60.0f;
 
 // How many of the meter's segments a level lights.
@@ -287,8 +292,8 @@ void drawMeter(int level, bool clipped, bool all) {
 void drawTape(const Recorder& r) {
   static Field takeName = {44, 62, 84, 1, true};
   static Field stateName = {186, 49, 126, 2, false};
-  static Field settings = {162, 137, 150, 1, false};
-  static Field notice = {162, 179, 156, 1, false};
+  static Field labelLine = {96, 128, 38, 1, false};
+  static Field notice = {162, 171, 156, 1, false};
   static int lastState = -1, lastDot = -1;
   static uint32_t lastSeconds = ~0u, turnedAt = 0, meterAt = 0;
   static float angle = 0;
@@ -343,8 +348,11 @@ void drawTape(const Recorder& r) {
   }
   lastState = r.state;
 
-  snprintf(text, sizeof(text), "GAIN %s%d dB", r.gainDb ? "+" : "", r.gainDb);
-  settings.show(text, kDim, fresh);
+  // The cassette's label carries the input gain as a third line, but only
+  // when it is raised.
+  text[0] = 0;
+  if (r.gainDb) snprintf(text, sizeof(text), "+%d dB", r.gainDb);
+  labelLine.show(text, kDim, fresh);
   strlcpy(text, r.notice, sizeof(text));
   upperCase(text);
   notice.show(text, accent, fresh);
@@ -581,7 +589,14 @@ void drawFiles(const Recorder&) {
 
 void begin() {
   memory.begin("sketchbox");
-  accentIndex = constrain(memory.getInt("colour", 0), 0, kAccentCount - 1);
+  // An unknown or missing name gives the first colour. The key "colour" held
+  // a place in the list before 18 Nov 2026 and is no longer read.
+  String name = memory.getString("accent", "");
+  accentIndex = 0;
+  for (int i = 0; i < kAccentCount; ++i) {
+    if (name == kAccentNames[i]) accentIndex = i;
+  }
+  memory.remove("colour");
   accent = kAccents[accentIndex];
   lcd.fillScreen(kBlack);
   lcd.setTextWrap(false);
@@ -598,7 +613,7 @@ Action adjust(int step) {
     case kColour:
       accentIndex = (accentIndex + kAccentCount + step) % kAccentCount;
       accent = kAccents[accentIndex];
-      memory.putInt("colour", accentIndex);
+      rememberAccent();
       fresh = true;  // it is all over the screen
       return kNothing;
     default:
@@ -643,7 +658,7 @@ Action press(int button, bool held) {
         if (accentIndex != accentBefore) {
           accentIndex = accentBefore;
           accent = kAccents[accentIndex];
-          memory.putInt("colour", accentIndex);
+          rememberAccent();
           fresh = true;
         }
         return kRestore;

@@ -21,6 +21,7 @@
 
 #include "config.h"
 #include "dropsync.h"
+#include "take_rules.h"
 #include "takelist.h"
 #include "ui.h"
 
@@ -82,6 +83,9 @@ std::atomic<uint32_t> loudFrames{0};      // how much of the take was loud
 int16_t* held = nullptr;
 size_t heldBlocks = 0;      // how many it has room for
 uint32_t confirmFrames = 0; // how much sound there must be before the take starts
+// Decides when a take starts (lib/take_rules, which has tests). Used by the
+// capture task only, once setup() has given it its settings.
+take_rules::Listener listener;
 std::atomic<int> peak{0};
 std::atomic<uint32_t> droppedFrames{0};  // no room in the ring
 std::atomic<uint32_t> ringHighWater{0};  // most bytes waiting at once
@@ -136,10 +140,6 @@ void captureTask(void*) {
   static int16_t mono[kBlockFrames];
   static int16_t both[kBlockFrames * 2];
   size_t heldAt = 0, heldCount = 0;  // where the next block goes; how many are held
-  bool heard = false;                // a sound has started but is not yet a take
-  uint32_t sinceFirst = 0;           // blocks since that sound started
-  uint32_t heardLoud = 0;            // how many of them were loud
-  uint32_t sinceLoud = 0;            // blocks since it was last loud
   uint32_t lastReadUs = micros();
   for (;;) {
     if (!module.record(block, kBlockBytes)) {
@@ -170,33 +170,20 @@ void captureTask(void*) {
       heldAt = (heldAt + 1) % heldBlocks;
       if (heldCount < heldBlocks) ++heldCount;
 
-      bool loud = loudest >= loudLevel.load();
-      if (heard) {
-        ++sinceFirst;
-        if (loud) ++heardLoud;
-        sinceLoud = loud ? 0 : sinceLoud + 1;
-        // The same rule as for ending a take: after this much quiet, whatever
-        // comes next is a new sound.
-        if (sinceLoud * kBlockFrames >= kSilenceFrames) heard = false;
-      } else if (loud) {
-        heard = true;
-        sinceFirst = sinceLoud = 0;
-        heardLoud = 1;
-      }
       // The take starts on a loud block once there has been enough sound (at
       // once if confirmFrames is 0). The main loop may disarm at the same
       // moment; whoever changes the phase first wins.
-      if (heard && loud && heardLoud * kBlockFrames >= confirmFrames &&
+      if (listener.hear(loudest >= loudLevel.load()) &&
           phase.compare_exchange_strong(current, kRecording)) {
         // Everything since the sound started, and a little before (or as much
         // of it as is still held, if the sound was slow to add up).
-        size_t blocks = min((size_t)sinceFirst + 1 + kLeadBlocks, heldCount);
+        size_t blocks = min((size_t)listener.blocksToKeep(), heldCount);
         for (size_t i = 0; i < blocks; ++i) {
           keep(held + ((heldAt + heldBlocks - blocks + i) % heldBlocks) * kBlockFrames);
         }
         lastLoudFrame.store(keptFrames.load());
-        loudFrames.store(heardLoud * kBlockFrames);
-        heard = false;
+        loudFrames.store(listener.loudFrames());
+        listener.forget();
         heldCount = 0;
       }
     } else if (current == kRecording) {
@@ -205,11 +192,11 @@ void captureTask(void*) {
       if (loudest >= loudLevel.load()) {
         lastLoudFrame.store(kept);
         loudFrames += kBlockFrames;
-      } else if (kept - lastLoudFrame.load() >= kSilenceFrames) {
+      } else if (take_rules::ended(kept, lastLoudFrame.load(), kSilenceFrames)) {
         phase.compare_exchange_strong(current, kFinishing);
       }
     } else {
-      heard = false;
+      listener.forget();
       heldCount = 0;
     }
   }
@@ -342,10 +329,13 @@ void finishTake() {
   char path[24];
   snprintf(path, sizeof(path), "/%s", takeName);
   uint32_t frames = takeBytes / 2;
-  uint32_t sound = min(lastLoudFrame.load(), frames);  // where the sound ends
-  uint32_t loud = loudFrames.load();                    // how much sound there was
-  if (ok && loud >= kShortestFrames) {
-    uint32_t keepBytes = min(frames, sound + kTailFrames) * 2;
+  uint32_t loud = loudFrames.load();  // how much sound there was
+  // What to keep of it: nothing if there was too little sound, otherwise up
+  // to shortly after the sound ended.
+  uint32_t keepFrames =
+      take_rules::framesToKeep(frames, lastLoudFrame.load(), loud, kShortestFrames, kTailFrames);
+  if (ok && keepFrames > 0) {
+    uint32_t keepBytes = keepFrames * 2;
     uint8_t header[kHeaderSize];
     buildHeader(header, keepBytes);
     ok = take.seek(0) && take.write(header, kHeaderSize) == kHeaderSize;
@@ -376,7 +366,7 @@ void finishTake() {
     SD.remove(path);
     if (frames > 0) strcpy(notice, "Too short: not kept");
     Serial.printf("%s: not kept (%.2f s of sound over %.2f s)\n", takeName, loud / (float)kSampleRate,
-                  sound / (float)kSampleRate);
+                  min(lastLoudFrame.load(), frames) / (float)kSampleRate);
   }
   if (!ok) cardReady = false;
   phase.store(kDisarmed);
@@ -595,6 +585,12 @@ void setup() {
   cfg.internal_mic = false;
   M5.begin(cfg);
 
+  // The built-in speaker's amplifier is always on, and its input (GPIO25) is
+  // otherwise left floating: it then picks up the display's signals and
+  // crackles whenever the screen is drawn. Held low, it has nothing to amplify.
+  pinMode(25, OUTPUT);
+  digitalWrite(25, LOW);
+
   // Red power button: one short press turns the device on, and off again, as
   // in m5drums. These are settings in the IP5306 power chip (I2C 0x75,
   // register 0x01): bit 5 = on/off with one short press; bit 7 = long press
@@ -632,6 +628,7 @@ void setup() {
     held = (int16_t*)malloc(heldBlocks * kMonoBytes);
   }
   if (!held) halt("No memory to hold audio");
+  listener.begin({(uint32_t)kBlockFrames, kSilenceFrames, confirmFrames, (uint32_t)kLeadBlocks});
 
   if (!M5.In_I2C.scanID(kModuleAddress)) halt("Module Audio not found");
   // Sets up I2S on the core's standard audio pins, and the codec, at 44.1 kHz.
