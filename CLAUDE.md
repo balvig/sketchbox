@@ -351,6 +351,27 @@ the pictures that should have changed. Do not publish them to an artifact:
 Jens said not to keep one in sync any more (18 Nov 2026); he looks at
 `sim/shots/index.html` or the simulator's window.
 
+Hotspot only on request, and gain remembered (18 Nov 2026, Jens): the
+hotspot no longer opens by itself at switch-on (before: with no network
+stored, or none joined within 30 s). It is up only while the WI-FI row's
+code is on the screen: picking the row while offline opens it, and the
+middle button or changing screen closes it. With no network stored the row
+says DISCONNECTED and nothing else happens until it is picked. This
+replaces what Step 6 above says about the hotspot. The input gain is now
+kept in NVS (`sketchbox` / `gain`, 0 to 4 steps of 6 dB). Both built for
+both cores; NOT yet flashed (the device was off USB) or tried.
+
+Switching off during a take (18 Nov 2026, Jens agreed): while recording,
+the file is flushed every 2 s so the card knows its length, and at
+start-up (whenever the card is mounted) any `take*.wav` longer than its
+header that does not begin with "RIFF" gets a header for all the audio in
+it (`repairTakes` in main.cpp). So a take cut off by the power button
+should survive, less its last 2 s at most, untrimmed. Built for both
+cores; NOT yet flashed or tried. To check on the device: that the flush
+does not drop frames on the Basic (the take's log line has "dropped" and
+"slowest write", which now includes flushes; the 16 KB buffer holds 190
+ms), and that a take switched off mid-way comes back and plays.
+
 Next, in order: more comments from Jens on the screens, if any. On the Fire, repeat the upload test alone
 and during a take. Since the audio driver's buffers were shrunk, a take on
 the Basic recorded with no dropped frames and a longest capture gap of 5 ms;

@@ -289,6 +289,21 @@ void test_wav_header_holds_a_long_take() {
   TEST_ASSERT_EQUAL_UINT32(bytes, get32(h + 40));
 }
 
+void test_wav_file_without_its_header_is_told_apart() {
+  uint8_t empty[wav::kHeaderSize] = {};
+  TEST_ASSERT_FALSE(wav::hasHeader(empty));
+  uint8_t filled[wav::kHeaderSize];
+  wav::buildHeader(filled, 1000, 44100);
+  TEST_ASSERT_TRUE(wav::hasHeader(filled));
+}
+
+void test_wav_repair_claims_all_the_audio_in_whole_samples() {
+  TEST_ASSERT_EQUAL_UINT32(0, wav::audioBytes(0));
+  TEST_ASSERT_EQUAL_UINT32(0, wav::audioBytes(44));
+  TEST_ASSERT_EQUAL_UINT32(1000, wav::audioBytes(1044));
+  TEST_ASSERT_EQUAL_UINT32(1000, wav::audioBytes(1045));  // half a sample dropped
+}
+
 // ---- The threshold steps ----
 
 void test_threshold_steps_up_and_down_through_the_choices() {
@@ -340,6 +355,8 @@ int main() {
   RUN_TEST(test_take_right_after_switching_on_has_no_stale_audio);
   RUN_TEST(test_wav_header_describes_16_bit_mono_at_44100);
   RUN_TEST(test_wav_header_holds_a_long_take);
+  RUN_TEST(test_wav_file_without_its_header_is_told_apart);
+  RUN_TEST(test_wav_repair_claims_all_the_audio_in_whole_samples);
   RUN_TEST(test_threshold_steps_up_and_down_through_the_choices);
   RUN_TEST(test_threshold_stops_at_the_ends);
   RUN_TEST(test_threshold_remembered_value_becomes_one_of_the_choices);

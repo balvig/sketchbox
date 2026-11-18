@@ -36,6 +36,7 @@ constexpr size_t kBlockFrames = 256;  // one read from the codec, about 6 ms
 constexpr size_t kBlockBytes = kBlockFrames * 4;  // as read: 16-bit stereo
 constexpr size_t kMonoBytes = kBlockFrames * 2;   // as kept: the left channel
 constexpr size_t kWriteBytes = 4096;  // one write to the card
+constexpr uint32_t kFlushEveryMs = 2000;  // at most this much of a take is lost by switching off
 using wav::kHeaderSize;
 constexpr uint8_t kModuleAddress = 0x33;  // the module's own controller
 constexpr uint8_t kCodecAddress = 0x10;   // the ES8388 itself
@@ -193,9 +194,42 @@ void captureTask(void*) {
   }
 }
 
+// Takes left without their header, because the device was switched off
+// while recording, get one: the audio that reached the card (see the flush in
+// drain) becomes a take that plays and is sent like any other. It is kept
+// whole: how much of it was sound is no longer known.
+void repairTakes() {
+  char found[4][20];
+  int count = 0;
+  File root = SD.open("/");
+  for (File file = root.openNextFile(); file && count < 4; file = root.openNextFile()) {
+    const char* name = file.name();
+    if (name[0] == '/') ++name;
+    uint8_t start[4] = {};
+    if (!file.isDirectory() && strncmp(name, "take", 4) == 0 && strlen(name) < sizeof(found[0]) - 1 &&
+        file.size() > kHeaderSize && file.read(start, 4) == 4 && !wav::hasHeader(start)) {
+      snprintf(found[count++], sizeof(found[0]), "/%s", name);
+    }
+    file.close();
+  }
+  root.close();
+  for (int i = 0; i < count; ++i) {
+    File file = SD.open(found[i], "r+");  // as it is, not emptied
+    uint32_t bytes = wav::audioBytes(file.size());
+    uint8_t header[kHeaderSize];
+    wav::buildHeader(header, bytes, kSampleRate);
+    bool ok = file && file.seek(0) && file.write(header, kHeaderSize) == kHeaderSize;
+    file.close();
+    Serial.printf("%s: was left unfinished, %s (%.1f s)\n", found[i] + 1, ok ? "repaired" : "could not be repaired",
+                  bytes / 2.0f / kSampleRate);
+    if (ok) snprintf(notice, sizeof(notice), "Recovered %.8s", found[i] + 1);
+  }
+}
+
 bool mountCard() {
   // The card shares the display's SPI bus; M5Unified knows the chip-select pin.
   cardReady = SD.begin(M5.getPin(m5::pin_name_t::sd_spi_cs), SPI, 25000000);
+  if (cardReady) repairTakes();
   return cardReady;
 }
 
@@ -213,6 +247,16 @@ bool drain(bool everything) {
     if (take.write(chunk, n) != n) return false;
     slowestWriteMs = max(slowestWriteMs, (uint32_t)(millis() - startedMs));
     takeBytes += n;
+  }
+  // Every two seconds the card is told how long the file has become. Without
+  // that, switching the device off would leave an empty file: the length is
+  // otherwise only recorded when the file is closed. (See repairTakes.)
+  static uint32_t flushedAt = 0;
+  if (takeBytes > 0 && !everything && millis() - flushedAt >= kFlushEveryMs) {
+    uint32_t startedMs = millis();
+    take.flush();
+    flushedAt = millis();
+    slowestWriteMs = max(slowestWriteMs, (uint32_t)(flushedAt - startedMs));
   }
   return true;
 }
@@ -502,6 +546,7 @@ void act(ui::Action action) {
       loudBefore = loudPercent.load();
       break;
     case ui::kRestore:
+      if (gainStep != gainBefore) settings.putInt("gain", gainBefore);
       gainStep = gainBefore;
       applyGain();
       if (loudBefore != loudPercent.load()) {
@@ -513,6 +558,7 @@ void act(ui::Action action) {
     case ui::kGainUp:
     case ui::kGainDown:
       gainStep = constrain(gainStep + (action == ui::kGainUp ? 1 : -1), 0, 4);
+      settings.putInt("gain", gainStep);  // remembered, like the threshold
       applyGain();
       break;
     default:
@@ -560,6 +606,7 @@ void setup() {
   settings.begin("sketchbox");
   loudPercent.store(loud_steps::valid(settings.getInt("loud", config::kLoudPercent)));
   loudLevel.store(loud_steps::level(loudPercent.load()));
+  gainStep = constrain(settings.getInt("gain", 0), 0, 4);  // applied when the codec is set up
 
   // 2 MB (24 s of audio) with PSRAM. Without, only 16 KB (a fifth of a
   // second): the upload stalls when less than roughly 50 KB of memory is free

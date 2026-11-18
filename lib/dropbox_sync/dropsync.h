@@ -61,9 +61,9 @@ void showPage(bool on);
 void changeWifi();
 bool settingUp();
 
-// The user does not want another network after all: closes the setup hotspot
-// and goes back to trying the stored one. Does nothing if none is stored, or
-// if the hotspot is not open.
+// The user is done with changing the network, or does not want to after all:
+// closes the setup hotspot, if it is open, and goes back to trying the stored
+// network, if there is one.
 void keepWifi();
 
 // Forgets the Dropbox authorisation. The page is then served for linking.

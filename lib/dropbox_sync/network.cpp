@@ -86,14 +86,16 @@ void start() {
     wifiPassword = store.getString("password", "");
   }
   store.remove("setup");  // a flag older firmware left here, no longer used
-  if (wifiName.isEmpty() || !join(kFirstWaitMs)) openHotspot();
+  // No hotspot by itself: only when asked for (openSetup). Until then a
+  // stored network is simply tried again and again.
+  if (!wifiName.isEmpty()) join(kFirstWaitMs);
 }
 
 void keepUp() {
   int wanted = asked.load();
   if (wanted == 1 && !hotspot.load()) {
     openHotspot();
-  } else if (wanted == 2 && hotspot.load() && !wifiName.isEmpty()) {
+  } else if (wanted == 2 && hotspot.load()) {
     // The main loop stops answering name lookups once this is false; give
     // the lookup it may be in the middle of time to finish.
     hotspot.store(false);
@@ -105,7 +107,7 @@ void keepUp() {
   }
   // (Unless another request came in meanwhile.)
   asked.compare_exchange_strong(wanted, 0);
-  if (hotspot.load() || WiFi.status() == WL_CONNECTED) return;
+  if (hotspot.load() || wifiName.isEmpty() || WiFi.status() == WL_CONNECTED) return;
   if (millis() - triedAt > kRejoinEveryMs) join(kRejoinWaitMs);
 }
 
@@ -132,7 +134,7 @@ void openSetup() {
 }
 
 void closeSetup() {
-  if (hotspot.load() && !wifiName.isEmpty()) asked.store(2);
+  if (hotspot.load()) asked.store(2);
 }
 
 bool setupOpening() { return asked.load() == 1 && !hotspot.load(); }

@@ -33,4 +33,15 @@ inline void buildHeader(uint8_t* h, uint32_t dataBytes, uint32_t sampleRate) {
   put32(h + 40, dataBytes);
 }
 
+// Whether the start of a file is such a header, filled in. A take's file
+// starts as 44 zero bytes, and keeps them if the device is switched off
+// before the take is closed.
+inline bool hasHeader(const uint8_t* start) { return memcmp(start, "RIFF", 4) == 0; }
+
+// How many bytes of audio to claim for a file of this size that was left
+// without its header: all of it, less a last half sample if there is one.
+inline uint32_t audioBytes(uint32_t fileSize) {
+  return fileSize > kHeaderSize ? (fileSize - kHeaderSize) & ~1u : 0;
+}
+
 }  // namespace wav

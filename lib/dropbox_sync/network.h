@@ -1,12 +1,11 @@
 // Getting the device onto Wi-Fi.
 //
-// The network's name and password are kept in the device's memory. If there
-// are none, or the network cannot be joined within 30 s of switching on, the
-// device opens its own open hotspot, named after the device, with a page for
-// entering them (see portal.cpp); saving restarts the device. This is checked
-// at start-up only, as on the Pi, so a router restart later does not bring
-// the hotspot up; after that the hotspot opens only when asked for
-// (openSetup). Recording carries on throughout.
+// The network's name and password are kept in the device's memory, and that
+// network is tried for as long as it is out of reach. For entering them the
+// device opens its own open hotspot, named after the device, with a page (see
+// portal.cpp); saving restarts the device. The hotspot only opens when asked
+// for (openSetup), never by itself, and closes again with closeSetup.
+// Recording carries on throughout.
 //
 // start() and keepUp() block and belong to the network task. The rest may be
 // called from the main loop.
@@ -20,7 +19,7 @@ namespace net {
 void setName(const char* name);
 const char* name();
 
-// Network task, once: joins the stored network or opens the hotspot.
+// Network task, once: joins the stored network, if there is one.
 void start();
 
 // Network task, regularly: rejoins if the connection has dropped.
@@ -52,8 +51,8 @@ void save(const String& name, const String& password);
 void openSetup();
 bool setupOpening();
 
-// Main loop: closes the hotspot and goes back to trying the stored network.
-// Does nothing if there is none.
+// Main loop: closes the hotspot and goes back to trying the stored network,
+// if there is one.
 void closeSetup();
 
 // Main loop: answers the name lookups that make phones open the setup page.

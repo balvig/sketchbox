@@ -625,6 +625,13 @@ Action press(int button, bool held) {
       setting = (setting + kSettings + step) % kSettings;
       return kNothing;
     }
+    // Leaving the code to scan puts it away, as the middle button does: the
+    // hotspot and the page are only there while their code is on the screen.
+    if (showCode) {
+      if (codeFor == kWifi) dropsync::keepWifi();
+      dropsync::showPage(false);
+      codeFor = -1;
+    }
     screen = (screen + kScreens + step) % kScreens;
     fresh = true;
     showCode = false;  // the code is only shown when its row is picked
@@ -637,8 +644,7 @@ Action press(int button, bool held) {
       // Any press puts the code to scan away and stops serving its page
       // (unless the page is needed anyway: not linked, or on the hotspot).
       if (showCode) {
-        // Backing out of changing the network also closes the hotspot, if
-        // there is a network to go back to.
+        // Backing out of changing the network also closes the hotspot.
         if (codeFor == kWifi) dropsync::keepWifi();
         showCode = false;
         codeFor = -1;

@@ -85,7 +85,7 @@ void changeWifi() {
 }
 bool settingUp() { return sim::wifi == sim::kOpening; }
 void keepWifi() {
-  if (sim::wifi == sim::kHotspot) sim::wifi = sim::kReconnecting;
+  if (sim::wifi == sim::kHotspot || sim::wifi == sim::kOpening) sim::wifi = sim::kReconnecting;
 }
 void unlink() { sim::linked = false; }
 bool online() { return sim::wifi == sim::kOnline; }
@@ -191,7 +191,6 @@ const Scene kScenes[] = {
     {"setup-threshold-picked", nullptr, "cbcccb"},
     {"setup-colour-picked", nullptr, "cbccccbc"},
     {"setup-reconnecting", [] { wifi = kReconnecting; }, "c"},
-    {"setup-hotspot", [] { wifi = kHotspot; }, "c"},
     {"setup-unlinked", [] { linked = false; syncStatus = ""; }, "c"},
     {"setup-sending", [] { percent = 0; syncStatus = "Upload 43%  262 KB/s"; }, "c"},
     {"code-change-wifi", nullptr, "cbb"},
