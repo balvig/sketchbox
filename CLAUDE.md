@@ -410,6 +410,10 @@ changing screens. This supersedes the "not yet flashed / not yet tried"
 remarks in the sections above from the same day. Not measured: the
 dropped-frames figure with the flush (nobody read the log during his take).
 
+`sim/shots/` is committed on purpose (Jens, 18 Nov 2026): the pictures are
+the history of how the screens looked. Do not add it to `.gitignore`. The
+project is a git repository and Jens commits it himself.
+
 Next, in order: more comments from Jens on the screens, if any. On the Fire, repeat the upload test alone
 and during a take. Since the audio driver's buffers were shrunk, a take on
 the Basic recorded with no dropped frames and a longest capture gap of 5 ms;
