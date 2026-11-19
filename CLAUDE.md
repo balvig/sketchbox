@@ -417,7 +417,8 @@ project is a git repository and Jens commits it himself.
 
 Middle label on TAPE (18 Nov 2026, Jens, after several tries): no word,
 only a tape deck's button for what pressing does: the stop square while
-armed (listening or recording), the red record dot while disarmed. Tried
+armed (listening or recording), the record dot while disarmed, both white
+(the dot was red at first; Jens, 19 Nov). Tried
 and dropped: "TAPE", PAUSE/STOP/LISTEN, a small switch, LISTEN ON/OFF,
 ARMED/DISARMED with and without symbols.
 

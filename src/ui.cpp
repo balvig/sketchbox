@@ -475,9 +475,9 @@ void drawTape(const Recorder& r) {
     drawMeter(r.level, r.clipped, fresh);
   }
   // A tape deck's button, no word: what pressing does. Armed, the stop
-  // square; disarmed, the red record dot.
+  // square; disarmed, the record dot. Both white (Jens: not a red dot).
   if (r.state == Recorder::kOff) {
-    drawBottom("", fresh, nullptr, nullptr, 0, 1, kRed);
+    drawBottom("", fresh, nullptr, nullptr, 0, 1, kInk);
   } else {
     drawBottom("", fresh, nullptr, nullptr, 0, 2, kInk);
   }
