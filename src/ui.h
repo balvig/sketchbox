@@ -25,6 +25,8 @@ enum Action {
   kRemember,  // a setting is about to be changed: note the gain and threshold
   kRestore,   // the change was cancelled: put them back as noted
   kClearUploaded,  // delete the uploaded recordings from the card
+  kClearWaiting,   // delete those not yet uploaded: they are gone for good
+  kDeleteOne,      // delete one recording: chosen() says which
 };
 
 // What kind of thing the notice on TAPE is about: each has an icon.
@@ -52,11 +54,19 @@ struct Recorder {
   const char* notice;  // the last thing that happened, in a few words (22 letters at most)
   Notice noticeKind;
   int progress;        // percent, while noticeKind is kSending
-  bool clearing;       // uploaded recordings are being deleted from the card
+  bool clearing;       // recordings are being deleted from the card
   int cleared;         // how many so far
+  bool clearingWaiting;  // which: those not yet uploaded (true) or the uploaded ones
 };
 
 void begin();
+
+// The recording a kDeleteOne is about.
+struct Chosen {
+  int number;
+  bool uploaded;
+};
+Chosen chosen();
 
 // Call after M5.update(). Switches screens by itself.
 Action buttons();

@@ -14,6 +14,9 @@ namespace take_name {
 // "sketch012.wav" for 12.
 inline void make(char* out, size_t size, int number) { snprintf(out, size, "sketch%03d.wav", number); }
 
+// The same under the name used before 18 Nov 2026, for finding such a file.
+inline void makeOld(char* out, size_t size, int number) { snprintf(out, size, "take%03d.wav", number); }
+
 // The number in a recording's file name, without any folder in front. 0 if
 // the name is not a recording's: numbers start at 1.
 inline int number(const char* name) {

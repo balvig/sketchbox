@@ -10,6 +10,7 @@ namespace sim {
 // The simulator presses buttons by calling ui::press() itself.
 struct Button {
   bool wasPressed() { return false; }
+  bool isPressed() { return false; }
   bool wasClicked() { return false; }
   bool wasHold() { return false; }
 };

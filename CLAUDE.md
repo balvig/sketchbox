@@ -481,6 +481,103 @@ back, the way to catch it is to write the first minute's log lines to a
 file on the card and print it at the next start: a real switch-on cannot
 be watched over USB, because on USB power the device never switches off.
 
+FILES in two groups (19 Nov 2026, Jens picked it from three mock-ups; the
+CLEAR UPLOADED row at the end of the list "felt slightly awkward as just
+another file row"): the list is WAITING (with its count) and UPLOADED
+(with its count), each under a small heading, newest first within each;
+the per-row cloud and arrow are gone. In the list the UPLOADED heading
+carries a DELETE button (Jens: "delete", not "clear", on every screen;
+the code still says clear): the mark can sit on that heading, and pressing the
+middle button there asks the NO / YES question. The mark skips the WAITING
+heading. The row logic is `lib/recorder/file_rows.h` (10 tests). This
+replaces the CLEAR UPLOADED row described above.
+
+Many files (Jens asked whether it copes with hundreds): the list holds the
+newest 200 (`takelist::kListed`, 70 before); more than that are counted,
+uploaded and cleared like the rest but shown only as a last row "+ 140
+OLDER, NOT LISTED". A take now costs 4 bytes in the list, and there are
+two lists so that a reading in progress never shows half-done (about 2 KB
+in all on the Basic, 0.6 KB before). Holding a side button in the list
+keeps stepping (after 0.4 s, every 70 ms); moving the mark redraws only
+the two rows concerned. Not measured, an estimate: with around a thousand
+files in `/sent`, moving a file there after an upload could take long
+enough (FAT folders are searched from the start) to drop audio from a take
+being recorded on the Basic, whose buffer holds 190 ms. Clearing the card
+now and then avoids it. All of this seen in the simulator only; the
+hold-to-step cannot be tried there at all.
+
+FILES headings, second round (19 Nov 2026, Jens): both headings, WAITING
+and UPLOADED, end in the word DELETE, already before going into the list.
+Going in puts the mark on the top row, a heading, not on the first
+recording, and the mark can sit on either heading. The DELETE is no longer
+a rounded button (it "looked a little out of place"): it is the plain
+word, dim, and with the mark on its heading the word on a light box, the
+same as the screen's name in the top bar (`tag` in ui.cpp). Deleting the
+WAITING group is for using the device offline: those recordings exist
+nowhere else, so its question says in red "NOT UPLOADED: GONE FOR GOOD."
+In main.cpp it is the same `clearStep`, on the card's top folder; it
+leaves alone the file the next take goes into and a file that is being
+uploaded at that moment (which then ends up uploaded). Seen in the
+simulator only; flashed to the Basic. Then (Jens, same day): no icons on
+the headings, the word is "DELETE?" (also as the middle button's label),
+and it shows only in the list, not before going in, reversing that part.
+
+Deleting one recording (19 Nov 2026, Jens): in the FILES list the marked
+row, whichever it is, shows "DELETE?" on a light box at its right end (on
+a recording, in place of its length), and nowhere else; the middle
+button's label is "DELETE?" on every row. Pressing on a recording asks
+about that one ("SKETCH 010 / 2:57 / DELETE FROM CARD?", with the red
+"NOT UPLOADED: GONE FOR GOOD." if it is still waiting); YES is
+`ui::kDeleteOne`, with `ui::chosen()` saying which, and `deleteOne` in
+main.cpp removes the file (under either name, sketchNNN or takeNNN; not
+if a take is going into it or it is being uploaded). Presses in the list
+are ignored while the card is being read again. After a delete the mark
+stays on the same row of the screen, which may then be a heading. Seen
+in the simulator only; flashed to the Basic.
+
+Garbled countdown (19 Nov 2026, seen by Jens on the device during a bulk
+delete, so that has now been run on a real card): when the number lost a
+digit (10 to 9) the words beside it moved left and the old ones were not
+cleared ("UPLOADEDED / SKETCHESHES"). Now the words stay where the
+starting number put them and the number is right-aligned against them,
+drawn over what was there. The simulator did not show it because its
+pictures were of single states; `k` in a scene's presses now steps the
+countdown (`files-clearing-10-to-9`, `files-clearing-2-to-1`). When
+something on a screen changes in place, give it a scene that makes the
+change.
+
+Bulk delete tried by Jens on the device (19 Nov 2026): it worked, the
+right recordings went and the list came back correctly.
+
+Empty FILES (19 Nov 2026, Jens picked it from three mock-ups): with no
+recordings the page shows a small cassette in a dotted outline, a place
+where something will be, over "NO SKETCHES YET"; no further words (he did
+not want the hint line). A red stroke across the cassette came first and
+was "a little heavy-handed"; dotted was his pick from four quieter ideas.
+While the card is read for the first time: the same cassette in a plain
+outline, over "READING..." (`drawNoFiles` in ui.cpp), but only if the
+reading takes more than 0.4 s: it usually takes less, and the one picture
+flashing by before the other looked like a glitch (Jens). The one is
+changed into the other without clearing the screen in between. Both sets
+of words are dim. Then Jens tried it with that wait at 0
+(`kReadingAfterMs` in drawFiles), so that "READING..." always shows
+first, and kept it that way ("looks good"): the changing in place was
+what cured the glitch. So the "only if it takes more than 0.4 s" above no
+longer holds. The dashes
+are drawn along each line (4 pixels on, 3 off, carried round the corners;
+`dashShape`, `dashCircle`): a first version cut an ordinary outline up
+with slanting black lines and lost bits of the slanted and curved parts
+(Jens: "missing some dots").
+
+Less small print on the delete questions (19 Nov 2026, Jens): the red
+"NOT UPLOADED: GONE FOR GOOD." line is gone from both the WAITING group's
+question and a single recording's, and so is "9 UPLOADED: KEPT." So the
+question for a recording that was never uploaded now looks the same as
+for one that was; only the group's question still says WAITING. Do not
+put the warning back without asking. The uploaded group's question lost
+its "2 NOT YET UPLOADED: KEPT." line too, a little later (Jens): every
+delete question is now only what is to go and "DELETE FROM CARD?".
+
 Next, in order: more comments from Jens on the screens, if any. On the Fire, repeat the upload test alone
 and during a take. Since the audio driver's buffers were shrunk, a take on
 the Basic recorded with no dropped frames and a longest capture gap of 5 ms;

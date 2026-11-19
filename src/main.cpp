@@ -553,17 +553,25 @@ ui::Action serialCommand() {
 // file per pass of the main loop, so that nothing else waits for the card,
 // and not during a take.
 bool clearing = false;
+bool clearingWaiting = false;  // which: those not yet uploaded, or (false) the uploaded ones in /sent
 int cleared = 0;
 
 void clearStep() {
   char path[40] = "";
-  File folder = SD.open("/sent");
+  File folder = SD.open(clearingWaiting ? "/" : "/sent");
   for (File file = folder.openNextFile(); file; file = folder.openNextFile()) {
     const char* name = file.name();
     if (name[0] == '/') ++name;
     // Only recordings: anything else someone put there is left alone.
     bool recording = !file.isDirectory() && take_name::number(name) > 0 && strlen(name) < 30;
-    if (recording) snprintf(path, sizeof(path), "/sent/%s", name);
+    if (recording && clearingWaiting) {
+      // Not the file the next take goes into, and not the one on its way to
+      // Dropbox this moment: that one ends up uploaded instead.
+      char shown[16];
+      take_name::stem(shown, sizeof(shown), name);
+      recording = readyToSend(name, file.size()) && !(dropsync::busy() && strcmp(shown, dropsync::fileName()) == 0);
+    }
+    if (recording) snprintf(path, sizeof(path), clearingWaiting ? "/%s" : "/sent/%s", name);
     file.close();
     if (recording) break;
   }
@@ -575,11 +583,41 @@ void clearStep() {
   // None left, or one that would not go (and would be found again for ever).
   clearing = false;
   if (path[0]) {
-    say(ui::kProblem, "Could not clear card");
+    say(ui::kProblem, "Could not delete");
   } else {
-    say(ui::kCleared, "%d cleared", cleared);
+    say(ui::kCleared, "%d deleted", cleared);
   }
-  Serial.printf("card: %d uploaded recordings deleted%s\n", cleared, path[0] ? ", then one would not go" : "");
+  Serial.printf("card: %d %s recordings deleted%s\n", cleared, clearingWaiting ? "waiting" : "uploaded",
+                path[0] ? ", then one would not go" : "");
+  takelist::refresh();
+}
+
+// Deleting one recording from the card (asked for on FILES).
+void deleteOne(ui::Chosen chosen) {
+  char name[16], path[32], shown[16] = "";
+  bool done = false, inUse = false;
+  // Under its name of today, or the one from before the renaming.
+  for (int old = 0; old < 2 && !done && !inUse; ++old) {
+    if (old) {
+      take_name::makeOld(name, sizeof(name), chosen.number);
+    } else {
+      take_name::make(name, sizeof(name), chosen.number);
+    }
+    snprintf(path, sizeof(path), chosen.uploaded ? "/sent/%s" : "/%s", name);
+    if (!SD.exists(path)) continue;
+    take_name::stem(shown, sizeof(shown), name);
+    // Not the file a take is going into, nor one on its way to Dropbox.
+    if (!chosen.uploaded) {
+      inUse = !readyToSend(name, 1000000) || (dropsync::busy() && strcmp(shown, dropsync::fileName()) == 0);
+    }
+    if (!inUse) done = SD.remove(path);
+  }
+  if (done) {
+    say(ui::kCleared, "%s deleted", shown);
+  } else {
+    say(ui::kProblem, inUse ? "In use: not deleted" : "Could not delete");
+  }
+  Serial.printf("card: recording %d %s\n", chosen.number, done ? "deleted" : inUse ? "in use, not deleted" : "not deleted");
   takelist::refresh();
 }
 
@@ -589,8 +627,13 @@ void act(ui::Action action) {
     case ui::kArm:
       toggleArmed();
       break;
+    case ui::kDeleteOne:
+      deleteOne(ui::chosen());
+      break;
     case ui::kClearUploaded:
+    case ui::kClearWaiting:
       clearing = true;
+      clearingWaiting = action == ui::kClearWaiting;
       cleared = 0;
       break;
     case ui::kThresholdUp:
@@ -840,6 +883,7 @@ void loop() {
   view.progress = dropsync::percent();
   view.clearing = clearing;
   view.cleared = cleared;
+  view.clearingWaiting = clearingWaiting;
   ui::draw(view);
   delay(1);
 }

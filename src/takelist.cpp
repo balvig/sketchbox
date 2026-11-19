@@ -10,10 +10,18 @@ namespace {
 
 constexpr uint32_t kHeaderSize = 44;  // a file this small holds no audio
 
-Take takes[kListed];
-int listed = 0;
-int all = 0, unsent = 0;
-uint64_t bytes = 0;
+// Two lists: the last complete reading, and the one being read into.
+struct Reading {
+  Take takes[kListed];
+  int listed = 0;
+  int all = 0, unsent = 0;
+  uint64_t bytes = 0;
+};
+Reading readingsHeld[2];
+int complete = 0;  // which of the two is the complete one
+Reading& shown() { return readingsHeld[complete]; }
+Reading& coming() { return readingsHeld[1 - complete]; }
+
 bool stale = true;
 bool busy = false;
 bool inSent = false;  // which folder is being read
@@ -22,17 +30,19 @@ uint32_t readings = 0;
 
 // Keeps the list sorted, highest number first; the lowest falls off the end.
 void add(const Take& take) {
+  Reading& r = coming();
   int at = 0;
-  while (at < listed && takes[at].number > take.number) ++at;
+  while (at < r.listed && r.takes[at].number > take.number) ++at;
   if (at >= kListed) return;
-  if (listed < kListed) ++listed;
-  for (int i = listed - 1; i > at; --i) takes[i] = takes[i - 1];
-  takes[at] = take;
+  if (r.listed < kListed) ++r.listed;
+  for (int i = r.listed - 1; i > at; --i) r.takes[i] = r.takes[i - 1];
+  r.takes[at] = take;
 }
 
 void finish() {
   folder.close();
   busy = false;
+  complete = 1 - complete;  // the new reading takes over, all at once
   ++readings;
 }
 
@@ -46,8 +56,9 @@ void service(bool wanted) {
     stale = false;
     busy = true;
     inSent = false;
-    listed = all = unsent = 0;
-    bytes = 0;
+    Reading& r = coming();
+    r.listed = r.all = r.unsent = 0;
+    r.bytes = 0;
     folder = SD.open("/");
     if (!folder) finish();
     return;
@@ -66,25 +77,32 @@ void service(bool wanted) {
   int number = take_name::number(name);
   // The file open for the next take is still empty and is left out.
   if (!file.isDirectory() && number > 0 && file.size() > kHeaderSize) {
-    add({(uint16_t)number, inSent, (uint32_t)file.size()});
-    ++all;
-    if (!inSent) ++unsent;
-    bytes += file.size();
+    // 16-bit mono at 44.1 kHz after the header.
+    uint32_t seconds = (file.size() - kHeaderSize) / 88200;
+    Take take;
+    take.number = number;
+    take.seconds = seconds > 32767 ? 32767 : seconds;
+    take.sent = inSent;
+    add(take);
+    Reading& r = coming();
+    ++r.all;
+    if (!inSent) ++r.unsent;
+    r.bytes += file.size();
   }
   file.close();
 }
 
 bool reading() { return busy || stale; }
 
-int count() { return listed; }
+int count() { return shown().listed; }
 
-const Take& at(int index) { return takes[index]; }
+const Take& at(int index) { return shown().takes[index]; }
 
-int total() { return all; }
+int total() { return shown().all; }
 
-int waiting() { return unsent; }
+int waiting() { return shown().unsent; }
 
-uint32_t megabytes() { return (bytes + 524288) >> 20; }
+uint32_t megabytes() { return (shown().bytes + 524288) >> 20; }
 
 uint32_t version() { return readings; }
 

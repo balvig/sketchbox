@@ -4,6 +4,7 @@
 #include <Preferences.h>
 
 #include "dropsync.h"
+#include "file_rows.h"
 #include "takelist.h"
 
 namespace ui {
@@ -62,9 +63,10 @@ bool adjusting = false;     // SETUP: one item is picked; left and right change 
 int accentBefore = 0;       // SETUP: the colour when the row was picked, for cancelling
 bool showCode = false;      // SETUP: the code to scan has the screen, if there is one
 bool browsing = false;       // FILES: in the list, where left and right move the mark
-int marked = 0;              // FILES: which row is marked; the one after the last file is CLEAR
+int marked = -1;             // FILES: which row is marked (see file_rows.h)
 int firstRow = 0;            // FILES: which row is at the top of the screen
-bool confirmClear = false;  // FILES: asking whether to delete the uploaded recordings
+int confirmClear = 0;       // FILES: asking whether to delete: 1 the uploaded recordings, 2 the waiting ones, 3 one recording
+takelist::Take one = {};    // FILES: the one recording the question is about
 
 void smallText(int size, Colour colour, textdatum_t datum = top_left) {
   lcd.setFont(&fonts::Font0);  // 6 x 8 a letter, times `size`
@@ -660,51 +662,217 @@ void drawSetup(const Recorder& r) {
 
 constexpr int kRows = 8;
 
+// ---- FILES: the list ----
+
+// The recordings in their two groups (lib/recorder/file_rows.h, which has
+// tests), and where each group's are in the take list.
+file_rows::Groups groups = {0, 0, 0};
+uint8_t waitingAt[takelist::kListed], uploadedAt[takelist::kListed];
+
+void regroup() {
+  groups = {0, 0, 0};
+  for (int i = 0; i < takelist::count(); ++i) {
+    if (takelist::at(i).sent) {
+      uploadedAt[groups.uploaded++] = i;
+    } else {
+      waitingAt[groups.waiting++] = i;
+    }
+  }
+  groups.older = takelist::total() - takelist::count();
+}
+
+const takelist::Take& takeOn(const file_rows::Row& row) {
+  return takelist::at(row.uploaded ? uploadedAt[row.index] : waitingAt[row.index]);
+}
+
+// What pressing the middle button does to the marked row, at the right end
+// of that row: a word on a light box, as the screen's name is in the top
+// bar. `right`, `y`: where the word ends and where its top is.
+void tag(int right, int y, const char* words) {
+  int width = (int)strlen(words) * 6;
+  lcd.fillRect(right - width - 8, y - 3, width + 8, 14, kInk);
+  smallText(1, kDim);
+  lcd.setTextColor(kBlack, kInk);
+  lcd.drawString(words, right - width - 4, y);
+}
+
+
+
+// One line of the list: `line` on the screen, `index` among the rows.
+void drawFileRow(int line, int index) {
+  int y = 24 + line * 24;
+  char text[32];
+  lcd.fillRect(0, y, 320, 24, kBlack);
+  file_rows::Row row = file_rows::at(groups, index);
+  bool here = browsing && index == marked;
+  if (here) lcd.fillRect(0, y + 2, 3, 20, accent);
+  switch (row.kind) {
+    // A heading says what can be done with its group: deleting acts on all
+    // of them.
+    // (Shown on the marked row only.)
+    case file_rows::kWaitingHeading:
+      lcd.drawFastHLine(8, y + 23, 304, kDim);
+      snprintf(text, sizeof(text), "WAITING  %d", takelist::waiting());
+      smallText(1, here ? kInk : kDim);
+      lcd.drawString(text, 8, y + 10);
+      if (here) tag(312, y + 10, "DELETE?");
+      break;
+    case file_rows::kUploadedHeading:
+      lcd.drawFastHLine(8, y + 23, 304, kDim);
+      snprintf(text, sizeof(text), "UPLOADED  %d", takelist::total() - takelist::waiting());
+      smallText(1, here ? kInk : kDim);
+      lcd.drawString(text, 8, y + 10);
+      if (here) tag(312, y + 10, "DELETE?");
+      break;
+    case file_rows::kSketch: {
+      const takelist::Take& take = takeOn(row);
+      lcd.drawFastHLine(8, y + 23, 304, kFaint);
+      snprintf(text, sizeof(text), "SKETCH %03d", take.number);
+      // In the list, the marked row stands out and the others step back.
+      smallText(2, !browsing || here ? kInk : kDim);
+      lcd.drawString(text, 8, y + 4);
+      // Its length; on the marked row, what pressing does instead.
+      if (here) {
+        tag(312, y + 8, "DELETE?");
+      } else {
+        snprintf(text, sizeof(text), "%u:%02u", (unsigned)(take.seconds / 60), (unsigned)(take.seconds % 60));
+        smallText(2, kDim, top_right);
+        lcd.drawString(text, 312, y + 4);
+      }
+      break;
+    }
+    case file_rows::kOlder:
+      snprintf(text, sizeof(text), "+ %d OLDER, NOT LISTED", groups.older);
+      smallText(1, kDim);
+      lcd.drawString(text, 8, y + 8);
+      break;
+    default:
+      break;
+  }
+}
+
+// A line drawn in dashes, or whole. `phase` counts the pixels along a shape
+// made of several lines, so that the dashes carry on round its corners.
+constexpr int kDashOn = 4, kDashOff = 3;
+
+void dashTo(int x0, int y0, int x1, int y1, Colour colour, bool dashed, int& phase) {
+  int steps = max(abs(x1 - x0), abs(y1 - y0));
+  for (int i = 0; i < steps; ++i) {  // (the last point belongs to the next line)
+    int x = x0 + (x1 - x0) * i / steps, y = y0 + (y1 - y0) * i / steps;
+    if (!dashed || phase % (kDashOn + kDashOff) < kDashOn) lcd.drawPixel(x, y, colour);
+    ++phase;
+  }
+}
+
+// A closed or open shape through these points.
+void dashShape(const int16_t points[][2], int count, Colour colour, bool dashed) {
+  int phase = 0;
+  for (int i = 0; i + 1 < count; ++i) {
+    dashTo(points[i][0], points[i][1], points[i + 1][0], points[i + 1][1], colour, dashed, phase);
+  }
+  if (!dashed) lcd.drawPixel(points[count - 1][0], points[count - 1][1], colour);
+}
+
+void dashCircle(int cx, int cy, int r, Colour colour, bool dashed) {
+  int phase = 0, lastX = cx + r, lastY = cy;
+  for (int i = 1; i <= 64; ++i) {
+    float angle = i * 6.2832f / 64;
+    int x = cx + (int)lroundf(r * cosf(angle)), y = cy + (int)lroundf(r * sinf(angle));
+    if (x == lastX && y == lastY) continue;
+    if (!dashed || phase % (kDashOn + kDashOff) < kDashOn) lcd.drawPixel(lastX, lastY, colour);
+    ++phase;
+    lastX = x;
+    lastY = y;
+  }
+}
+
+// A small cassette in outline: the body and the window, with their corners
+// cut; the opening for the heads; the two reels.
+void cassetteOutline(Colour colour, bool dashed) {
+  static const int16_t kBody[][2] = {{118, 70},  {201, 70},  {207, 76},  {207, 125}, {201, 131},
+                                     {118, 131}, {112, 125}, {112, 76},  {118, 70}};
+  static const int16_t kWindow[][2] = {{127, 80},  {192, 80},  {195, 83},  {195, 104}, {192, 107},
+                                       {127, 107}, {124, 104}, {124, 83},  {127, 80}};
+  static const int16_t kOpening[][2] = {{128, 131}, {134, 118}, {186, 118}, {192, 131}};
+  dashShape(kBody, 9, colour, dashed);
+  dashShape(kWindow, 9, colour, dashed);
+  dashShape(kOpening, 4, colour, dashed);
+  dashCircle(143, 94, 7, colour, dashed);
+  dashCircle(177, 94, 7, colour, dashed);
+}
+
+// Nothing to list: the cassette drawn in dashes, a place where something
+// will be, over a few words. While the card is still being read for the
+// first time, the cassette in a whole line. `replacing`: the other of the
+// two is on the screen, and is changed into this one without clearing the
+// screen in between, which would flash.
+void drawNoFiles(bool reading, bool replacing) {
+  lcd.startWrite();
+  if (replacing) cassetteOutline(kBlack, false);
+  cassetteOutline(kDim, !reading);
+  lcd.endWrite();
+  smallText(2, kDim, top_center);  // quiet, like the cassette
+  lcd.setTextPadding(15 * 12);     // covers the other words
+  lcd.drawString(reading ? "READING..." : "NO SKETCHES YET", 160, 152);
+  lcd.setTextPadding(0);
+}
+
 // ---- Clearing the card ----
 // A big number, as on the counter, and a few words.
 
-// How many uploaded recordings: drawn again by itself as the card empties.
-// Returns how wide it came out.
-int drawClearCount(int count, Colour colour) {
+// The number of recordings, in the counter's digits, with what it counts
+// beside it. `most` is the number the layout is made for: during a
+// countdown the one it started at, so that the words stay where they are
+// while the number in front of them gets shorter. Everything is drawn over
+// what was there, without clearing first: `all` false draws only what a new
+// number changes.
+void drawClearHeading(int count, int most, Colour colour, bool ofWaiting, bool all) {
   char text[8];
-  snprintf(text, sizeof(text), "%d", count);
-  lcd.fillRect(16, 40, 140, 52, kBlack);
   lcd.setFont(&fonts::Font7);  // seven-segment digits, 48 high
   lcd.setTextSize(1);
-  lcd.setTextDatum(top_left);
+  snprintf(text, sizeof(text), "%d", most);
+  int width = lcd.textWidth(text);
+  // The number ends where the words begin, and covers the room of `most`.
+  snprintf(text, sizeof(text), "%d", count);
+  lcd.setTextDatum(top_right);
   lcd.setTextColor(colour, kBlack);
-  lcd.drawString(text, 16, 42);
-  return lcd.textWidth(text);
-}
-
-// The number with what it counts beside it.
-void drawClearHeading(int count, Colour colour) {
-  int x = 16 + drawClearCount(count, colour) + 12;
+  lcd.setTextPadding(width);
+  lcd.drawString(text, 16 + width, 42);
+  int x = 16 + width + 12;
   smallText(2, colour);
-  lcd.drawString("UPLOADED", x, 48);
+  if (all) {
+    lcd.setTextPadding(0);
+    lcd.drawString(ofWaiting ? "WAITING" : "UPLOADED", x, 48);
+  }
+  lcd.setTextPadding(8 * 12);  // "SKETCHES" becomes "SKETCH" at one
   lcd.drawString(count == 1 ? "SKETCH" : "SKETCHES", x, 68);
+  lcd.setTextPadding(0);
 }
 
 void drawFiles(const Recorder& r) {
   static uint32_t lastVersion = ~0u;
   static int lastLeft = -1, lastMarked = -1, lastFirst = -1, lastBrowsing = -1;
+  static uint32_t groupedVersion = ~0u;
   static bool wasClearing = false;
   char text[40];
 
-  // Uploaded recordings are being deleted: the number on the card counts
-  // down, and the list comes back when it is done.
-  if (r.clearing) {
-    confirmClear = false;
+  // Recordings are being deleted: the number counts down, and the list
+  // comes back when it is done.
+  // (Also until the card has been read again afterwards, so that the list
+  // does not show for a moment what has just gone.)
+  if (r.clearing || (wasClearing && takelist::reading())) {
+    confirmClear = 0;
     drawBottom("FILES", fresh);
-    int left = max(0, takelist::total() - takelist::waiting() - r.cleared);
+    int group = r.clearingWaiting ? takelist::waiting() : takelist::total() - takelist::waiting();
+    int left = max(0, group - r.cleared);
     if (fresh || !wasClearing) {
       lcd.fillRect(0, kTopLine + 1, 320, kBottomLine - kTopLine - 1, kBlack);
-      drawClearHeading(left, kInk);
+      drawClearHeading(left, group, kInk, r.clearingWaiting, true);
       smallText(2, accent);
-      lcd.drawString("CLEARING...", 16, 112);
+      lcd.drawString("DELETING...", 16, 112);
       lastLeft = left;
     } else if (left != lastLeft) {
-      drawClearHeading(left, kInk);
+      drawClearHeading(left, group, kInk, r.clearingWaiting, false);
       lastLeft = left;
     }
     wasClearing = true;
@@ -717,116 +885,120 @@ void drawFiles(const Recorder& r) {
     lcd.fillRect(0, kTopLine + 1, 320, kBottomLine - kTopLine - 1, kBlack);
   }
 
-  // Holding the middle button asks before deleting anything.
+  // Asked before anything is deleted: the uploaded recordings, or those
+  // still waiting, which are then gone for good.
+  if (confirmClear == 3) {  // one recording
+    drawBottom("", fresh, "NO", "YES");
+    if (!fresh) return;
+    lastVersion = ~0u;  // the list is drawn again afterwards
+    snprintf(text, sizeof(text), "SKETCH %03d", one.number);
+    lcd.setFont(&fonts::Font0);
+    lcd.setTextSize(3);
+    lcd.setTextDatum(top_left);
+    lcd.setTextColor(kInk, kBlack);
+    lcd.drawString(text, 16, 46);
+    snprintf(text, sizeof(text), "%u:%02u", (unsigned)(one.seconds / 60), (unsigned)(one.seconds % 60));
+    smallText(2, kDim);
+    lcd.drawString(text, 16, 78);
+    smallText(2, accent);
+    lcd.drawString("DELETE FROM CARD?", 16, 112);
+    return;
+  }
   if (confirmClear) {
+    bool ofWaiting = confirmClear == 2;
     int uploaded = takelist::total() - takelist::waiting();
+    int count = ofWaiting ? takelist::waiting() : uploaded;
     // Left says no and right says yes; with nothing to delete, any button
     // goes back.
-    if (uploaded > 0) {
+    if (count > 0) {
       drawBottom("", fresh, "NO", "YES");
     } else {
       drawBottom("BACK", fresh, "", "", 1);
     }
     if (!fresh) return;
     lastVersion = ~0u;  // the list is drawn again afterwards
-    drawClearHeading(uploaded, uploaded > 0 ? kInk : kDim);
-    if (uploaded > 0) {
+    drawClearHeading(count, count, count > 0 ? kInk : kDim, ofWaiting, true);
+    if (count > 0) {
       smallText(2, accent);
       lcd.drawString("DELETE FROM CARD?", 16, 112);
     } else {
       smallText(2, kDim);
-      lcd.drawString("NOTHING TO CLEAR", 16, 112);
-    }
-    // Those still waiting to go, with their arrow from the list: kept.
-    if (takelist::waiting() > 0) {
-      lcd.fillTriangle(16, 146, 22, 140, 28, 146, accent);
-      lcd.fillRect(20, 146, 5, 6, accent);
-      snprintf(text, sizeof(text), "%d NOT YET UPLOADED: KEPT.", takelist::waiting());
-      smallText(1, kDim);
-      lcd.drawString(text, 36, 142);
+      lcd.drawString("NOTHING TO DELETE", 16, 112);
     }
     return;
   }
 
-  // The rows: the recordings, newest first, and after them one for clearing
-  // the card. Out of the list the screen shows the top of it; in it, the
-  // rows scroll to keep the marked one in sight.
-  int count = takelist::count();
-  int rows = count > 0 ? count + 1 : 0;
-  if (rows == 0) browsing = false;
-  if (marked >= rows) marked = max(0, rows - 1);
-  if (!browsing) marked = firstRow = 0;
-  if (marked < firstRow) firstRow = marked;
-  if (marked >= firstRow + kRows) firstRow = marked - kRows + 1;
-  // (After files have gone, the list may have been scrolled past its end.)
-  firstRow = min(firstRow, max(0, rows - kRows));
-  bool onClear = browsing && marked == count;
+  // The rows are grouped afresh whenever the card has been read again. Out
+  // of the list the screen shows the top of it; in it, the rows scroll to
+  // keep the marked one in sight.
+  if (groupedVersion != takelist::version()) {
+    groupedVersion = takelist::version();
+    regroup();
+  }
+  if (browsing) {
+    marked = file_rows::settle(groups, marked);
+    if (marked < 0) browsing = false;
+  }
+  if (browsing) {
+    firstRow = file_rows::scroll(groups, firstRow, marked, kRows);
+  } else {
+    marked = -1;
+    firstRow = 0;
+  }
 
+  // An empty card has a picture of its own, not rows.
+  if (file_rows::count(groups) == 0) {
+    static int showing = 0;     // 0 nothing yet, 1 the card is being read, 2 no recordings
+    static uint32_t since = 0;  // when this began
+    drawBottom("FILES", fresh);
+    bool rowsWereShowing = lastFirst != -2;
+    if (rowsWereShowing && !fresh) lcd.fillRect(0, kTopLine + 1, 320, kBottomLine - kTopLine - 1, kBlack);
+    if (rowsWereShowing || fresh) {
+      showing = 0;
+      since = millis();
+    }
+    lastVersion = takelist::version();
+    lastFirst = -2;  // (so that the rows are all drawn when there are some again)
+    // The card is usually read in a moment, and "reading" is said at once
+    // all the same (Jens tried it with a wait of 400 ms and without, and
+    // kept it without, 19 Nov 2026). Above 0, it is only said if the reading
+    // takes longer than that.
+    constexpr uint32_t kReadingAfterMs = 0;
+    int wanted = takelist::version() > 0 ? 2 : millis() - since >= kReadingAfterMs ? 1 : 0;
+    if (wanted != showing) {
+      drawNoFiles(wanted == 1, showing != 0);
+      showing = wanted;
+    }
+    return;
+  }
+
+  file_rows::Row on = file_rows::at(groups, marked);
   if (!browsing) {
     drawBottom("FILES", fresh);
   } else {
-    if (onClear) {
-      strcpy(text, "CLEAR");
-    } else {
-      snprintf(text, sizeof(text), "SKETCH %03d", takelist::at(marked).number);
-    }
-    drawBottom(text, fresh, "UP", "DOWN", 1);
+    // What pressing does to the marked row: a heading's whole group, or the
+    // one recording.
+    drawBottom("DELETE?", fresh, "UP", "DOWN", 1);
   }
-  if (!fresh && lastVersion == takelist::version() && lastMarked == marked && lastFirst == firstRow &&
-      lastBrowsing == browsing) {
-    return;
-  }
+
+  // When only the mark has moved, only the two rows it left and reached are
+  // drawn again.
+  bool everything = fresh || lastVersion != takelist::version() || lastFirst != firstRow || lastBrowsing != browsing;
+  if (!everything && lastMarked == marked) return;
+  int was = lastMarked;
   lastVersion = takelist::version();
   lastMarked = marked;
   lastFirst = firstRow;
   lastBrowsing = browsing;
-
-  for (int row = 0; row < kRows; ++row) {
-    int y = 24 + row * 24;
-    int index = firstRow + row;
-    lcd.fillRect(0, y, 320, 24, kBlack);
-    if (index >= rows) {
-      if (index == 0) {
-        smallText(1, kDim);
-        lcd.drawString(takelist::version() == 0 ? "READING THE CARD..." : "NO SKETCHES ON THE CARD", 8, y + 8);
-      }
-      continue;
-    }
-    // In the list, the marked row stands out and the others step back.
-    bool here = browsing && index == marked;
-    Colour name = !browsing || here ? kInk : kDim;
-    if (here) lcd.fillRect(0, y + 2, 3, 20, accent);
-    lcd.drawFastHLine(8, y + 23, 304, kFaint);
-    if (index == count) {
-      // The last row: delete the uploaded recordings, and how many there are.
-      int uploaded = takelist::total() - takelist::waiting();
-      smallText(2, name);
-      lcd.drawString("CLEAR UPLOADED", 8, y + 4);
-      snprintf(text, sizeof(text), "%d", uploaded);
-      smallText(2, kDim, top_right);
-      lcd.drawString(text, 312, y + 4);
-      continue;
-    }
-    const takelist::Take& take = takelist::at(index);
-    snprintf(text, sizeof(text), "SKETCH %03d", take.number);
-    smallText(2, name);
-    lcd.drawString(text, 8, y + 4);
-    // 16-bit mono at 44.1 kHz after a 44-byte header.
-    uint32_t seconds = (take.bytes - 44) / 88200;
-    snprintf(text, sizeof(text), "%u:%02u", (unsigned)(seconds / 60), (unsigned)(seconds % 60));
-    smallText(2, kDim, top_right);
-    lcd.drawString(text, 270, y + 4);
-    // In Dropbox: a cloud. Still waiting to go: an arrow.
-    if (take.sent) {
-      cloudShape(294, y + 5, kDim);
-    } else {
-      lcd.fillTriangle(296, y + 11, 302, y + 5, 308, y + 11, accent);
-      lcd.fillRect(300, y + 11, 5, 6, accent);
-    }
+  for (int line = 0; line < kRows; ++line) {
+    int index = firstRow + line;
+    if (everything || index == marked || index == was) drawFileRow(line, index);
   }
 }
 
 }  // namespace
+
+Chosen chosen() { return {one.number, one.sent != 0}; }
 
 void begin() {
   memory.begin("sketchbox");
@@ -867,13 +1039,17 @@ Action press(int button, bool held) {
     if (held) return kNothing;
     int step = button == 0 ? -1 : 1;
     if (screen == kFiles && confirmClear) {  // left: no; right: yes
-      confirmClear = false;
+      int which = confirmClear;
+      bool ofWaiting = which == 2;
+      confirmClear = 0;
       fresh = true;
-      return step > 0 && takelist::total() > takelist::waiting() ? kClearUploaded : kNothing;
+      if (step < 0) return kNothing;
+      if (which == 3) return kDeleteOne;
+      if (ofWaiting) return takelist::waiting() > 0 ? kClearWaiting : kNothing;
+      return takelist::total() > takelist::waiting() ? kClearUploaded : kNothing;
     }
     if (screen == kFiles && browsing) {  // up and down the list, round at the ends
-      int rows = takelist::count() + 1;
-      marked = (marked + rows + step) % rows;
+      marked = file_rows::step(groups, marked, step);
       return kNothing;
     }
     if (screen == kSetup && adjusting) return adjust(step);
@@ -952,28 +1128,51 @@ Action press(int button, bool held) {
       // The question whether to delete is answered with left and right; the
       // middle button only puts it away.
       if (confirmClear) {
-        confirmClear = false;
+        confirmClear = 0;
         fresh = true;
         return kNothing;
       }
-      // A press goes into the list; in it, holding comes back out, and a
-      // press on the last row asks about clearing the card. (A press on a
-      // recording does nothing yet.)
+      // A press goes into the list, onto its top row; in it, holding comes
+      // back out, and a press asks about deleting what is marked: a
+      // heading's whole group, or the one recording. (Not while the card is
+      // being read again: the list may be about to change.)
       if (!browsing) {
-        if (!held && takelist::count() > 0) browsing = true;
+        if (!held && file_rows::firstMark(groups) >= 0) {
+          browsing = true;
+          marked = file_rows::firstMark(groups);
+        }
       } else if (held) {
         browsing = false;
-      } else if (marked == takelist::count()) {
-        confirmClear = true;
-        fresh = true;
+      } else if (!takelist::reading()) {
+        file_rows::Row row = file_rows::at(groups, marked);
+        if (row.kind == file_rows::kUploadedHeading) confirmClear = 1;
+        if (row.kind == file_rows::kWaitingHeading) confirmClear = 2;
+        if (row.kind == file_rows::kSketch) {
+          one = takeOn(row);
+          confirmClear = 3;
+        }
+        if (confirmClear) fresh = true;
       }
       return kNothing;
   }
 }
 
 Action buttons() {
-  if (M5.BtnA.wasPressed()) return press(0, false);
-  if (M5.BtnC.wasPressed()) return press(2, false);
+  // The side buttons. In the FILES list one held down keeps stepping, after
+  // a moment, so that a long list does not take a press per row.
+  static uint32_t repeatAt = 0;
+  for (int side = 0; side < 2; ++side) {
+    auto& button = side == 0 ? M5.BtnA : M5.BtnC;
+    int number = side == 0 ? 0 : 2;
+    if (button.wasPressed()) {
+      repeatAt = millis() + 400;
+      return press(number, false);
+    }
+    if (screen == kFiles && browsing && !confirmClear && button.isPressed() && (int32_t)(millis() - repeatAt) >= 0) {
+      repeatAt = millis() + 70;
+      return press(number, false);
+    }
+  }
   // Where holding the middle button means something, a press only counts
   // once the button is let go.
   if (screen == kSetup || screen == kFiles) {

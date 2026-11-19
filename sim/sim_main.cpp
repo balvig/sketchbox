@@ -18,6 +18,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <string>
 #include <vector>
 
@@ -41,9 +42,12 @@ int percent = -1;  // of an upload; -1: none
 bool pageWanted = false;
 const char* syncStatus = "Sent sketch011.wav";
 int takes = 11;
+uint32_t listVersion = 1;  // goes up when the made-up card changes, as a new reading would
+bool allUploaded = false;
+std::vector<int> gone;  // the numbers of recordings deleted from the made-up card
 extern ui::Recorder recorder;
 void say(ui::Notice kind, const char* words);
-ui::Recorder recorder = {ui::Recorder::kReady, true, 12, 0, 0, false, 1310, 0, "", ui::kQuiet, 0, false, 0};
+ui::Recorder recorder = {ui::Recorder::kReady, true, 12, 0, 0, false, 1310, 0, "", ui::kQuiet, 0, false, 0, false};
 bool sound = false;  // a made-up signal on the input
 
 void say(ui::Notice kind, const char* words) {
@@ -107,22 +111,49 @@ bool restartWanted() { return false; }
 // ---- ... and of the list of takes on the card ----
 
 namespace takelist {
+namespace {
+// The made-up card: recordings 1 to sim::takes, less those deleted, the two
+// newest still waiting. Made again whenever sim::listVersion goes up.
+std::vector<Take> made;
+uint32_t madeVersion = 0;
+int madeWaiting = 0;
+void make() {
+  if (madeVersion == sim::listVersion) return;
+  madeVersion = sim::listVersion;
+  made.clear();
+  madeWaiting = 0;
+  for (int number = sim::takes; number >= 1; --number) {  // newest first
+    if (std::find(sim::gone.begin(), sim::gone.end(), number) != sim::gone.end()) continue;
+    Take take;
+    take.number = number;
+    take.sent = sim::allUploaded || number <= sim::takes - 2;
+    take.seconds = 7 + (number * 37) % 200;
+    if (!take.sent) ++madeWaiting;
+    made.push_back(take);
+  }
+}
+}  // namespace
 void refresh() {}
 void service(bool) {}
 bool reading() { return false; }
-int count() { return sim::takes; }
-const Take& at(int index) {
-  static Take take;
-  int number = sim::takes - index;  // newest first
-  take.number = number;
-  take.sent = index >= 2;  // the two newest are still waiting
-  take.bytes = 44 + 88200u * (7 + (number * 37) % 200);
-  return take;
+int count() {
+  make();
+  return min((int)made.size(), (int)kListed);
 }
-int total() { return sim::takes; }
-int waiting() { return sim::takes < 2 ? sim::takes : 2; }
-uint32_t megabytes() { return sim::takes * 4; }
-uint32_t version() { return 1; }
+const Take& at(int index) {
+  make();
+  return made[index];
+}
+int total() {
+  make();
+  return made.size();
+}
+int waiting() {
+  make();
+  return madeWaiting;
+}
+uint32_t megabytes() { return total() * 4; }
+uint32_t version() { return sim::listVersion; }
 }  // namespace takelist
 
 namespace sim {
@@ -132,9 +163,28 @@ void act(ui::Action action) {
   static int gainBefore = 0;
   switch (action) {
     case ui::kClearUploaded:
-      takes = min(takes, 2);  // the two still waiting are kept
-      say(ui::kCleared, "9 cleared");
+    case ui::kClearWaiting: {
+      static char words[27];
+      int deleted = 0;
+      for (int i = 0; i < takelist::total(); ++i) {
+        if ((takelist::at(i).sent != 0) == (action == ui::kClearUploaded)) {
+          gone.push_back(takelist::at(i).number);
+          ++deleted;
+        }
+      }
+      ++listVersion;
+      snprintf(words, sizeof(words), "%d deleted", deleted);
+      say(ui::kCleared, words);
       break;
+    }
+    case ui::kDeleteOne: {
+      static char words[27];
+      gone.push_back(ui::chosen().number);
+      ++listVersion;
+      snprintf(words, sizeof(words), "sketch%03d deleted", ui::chosen().number);
+      say(ui::kCleared, words);
+      break;
+    }
     case ui::kArm:
       recorder.state = recorder.state == ui::Recorder::kOff ? ui::Recorder::kReady : ui::Recorder::kOff;
       break;
@@ -184,7 +234,7 @@ bool savePicture(const std::string& path) {
 struct Scene {
   const char* name;
   void (*arrange)();   // changes to the made-up world, or nullptr
-  const char* presses;  // a, b, c: the buttons; h: hold the middle one; w: wait 4 s; n: a new notice
+  const char* presses;  // a, b, c: the buttons; h: hold the middle one; w: wait 4 s; n: a new notice; k: one more deleted; l: the card has been read
 };
 
 const Scene kScenes[] = {
@@ -215,16 +265,31 @@ const Scene kScenes[] = {
     {"code-link-dropbox", [] { linked = false; syncStatus = ""; }, "cbcb"},
     {"code-dropbox-linked", nullptr, "cbcb"},
     {"files", nullptr, "a"},
-    {"files-in-list", nullptr, "abcc"},
+    {"files-in-list", nullptr, "ab"},
+    {"files-on-sketch", nullptr, "abcc"},
+    {"files-on-uploaded", nullptr, "abccc"},
+    {"files-delete-one", nullptr, "abccb"},
+    {"files-delete-one-uploaded", nullptr, "abccccb"},
+    {"files-one-deleted", nullptr, "abccbc"},
     {"files-scrolled", nullptr, "abcccccccccc"},
-    {"files-clear-row", nullptr, "aba"},
+    {"files-all-uploaded", [] { allUploaded = true; }, "ab"},
+    {"files-hundreds", [] { takes = 340; }, "a"},
+    {"files-hundreds-end", [] { takes = 340; }, "aba"},
     {"files-few", [] { takes = 3; }, "a"},
     {"files-empty", [] { takes = 0; }, "a"},
-    {"files-clear", nullptr, "abab"},
-    {"files-clear-nothing", [] { takes = 2; }, "abab"},
-    {"files-cleared", nullptr, "ababc"},
+    {"files-reading", [] { takes = 0; listVersion = 0; }, "a"},
+    {"files-reading-then-empty", [] { takes = 0; listVersion = 0; }, "awl"},
+    {"files-reading-then-list", [] { listVersion = 0; }, "awl"},
+    {"files-all-deleted", [] { takes = 3; allUploaded = true; }, "abbc"},
+    {"files-clear", nullptr, "abcccb"},
+    {"files-clear-waiting", nullptr, "abb"},
+    {"files-waiting-cleared", nullptr, "abbc"},
+    {"files-cleared", nullptr, "abcccbc"},
     {"files-clearing", [] { recorder.clearing = true; recorder.cleared = 4; }, "a"},
-    {"tape-cleared", [] { say(ui::kCleared, "9 cleared"); }, ""},
+    {"files-clearing-10-to-9", [] { takes = 12; recorder.clearing = true; }, "ak"},
+    {"files-clearing-2-to-1", [] { takes = 4; recorder.clearing = true; }, "ak"},
+    {"files-clearing-waiting", [] { recorder.clearing = true; recorder.clearingWaiting = true; recorder.cleared = 1; }, "a"},
+    {"tape-cleared", [] { say(ui::kCleared, "9 deleted"); }, ""},
 };
 
 void press(char key) {
@@ -232,6 +297,8 @@ void press(char key) {
   if (key == 'b') act(ui::press(1, false));
   if (key == 'c') act(ui::press(2, false));
   if (key == 'h') act(ui::press(1, true));
+  if (key == 'l') ++listVersion;  // the card has been read (again)
+  if (key == 'k') ++recorder.cleared;  // one more recording deleted, during a countdown
   if (key == 'n') {  // the notice changes: the old one slides away, the new one in
     say(ui::kSent, "sketch011 uploaded");
     return;
@@ -285,7 +352,10 @@ int live(bool* running) {
           break;
         case SDL_SCANCODE_C: recorder.cardReady = !recorder.cardReady; break;
         case SDL_SCANCODE_G: recorder.gainDb = (recorder.gainDb + 6) % 30; break;
-        case SDL_SCANCODE_T: takes = takes == 11 ? 3 : takes == 3 ? 0 : 11; break;
+        case SDL_SCANCODE_T:
+          takes = takes == 11 ? 340 : takes == 340 ? 3 : takes == 3 ? 0 : 11;
+          ++listVersion;
+          break;
         case SDL_SCANCODE_B:
           M5.Power.level = M5.Power.level > 20 ? M5.Power.level - 25 : 100;
           M5.Power.charging = M5.Power.level == 100 && !M5.Power.charging;

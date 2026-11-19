@@ -5,6 +5,7 @@
 #include <vector>
 
 #include "byte_ring.h"
+#include "file_rows.h"
 #include "held_blocks.h"
 #include "loud_steps.h"
 #include "notices.h"
@@ -442,6 +443,110 @@ void test_notice_works_when_the_clock_wraps() {
   expectNotice(notices, 0xFFFFFF00u + 2000, kSkipped, "two");  // past the wrap
 }
 
+// ---- The rows of the FILES list ----
+
+using file_rows::Groups;
+
+void test_rows_two_groups_each_under_its_heading() {
+  Groups g = {2, 3, 0};
+  TEST_ASSERT_EQUAL_INT(7, file_rows::count(g));
+  TEST_ASSERT_EQUAL_INT(file_rows::kWaitingHeading, file_rows::at(g, 0).kind);
+  TEST_ASSERT_EQUAL_INT(file_rows::kSketch, file_rows::at(g, 1).kind);
+  TEST_ASSERT_FALSE(file_rows::at(g, 1).uploaded);
+  TEST_ASSERT_EQUAL_INT(0, file_rows::at(g, 1).index);
+  TEST_ASSERT_EQUAL_INT(1, file_rows::at(g, 2).index);
+  TEST_ASSERT_EQUAL_INT(file_rows::kUploadedHeading, file_rows::at(g, 3).kind);
+  TEST_ASSERT_EQUAL_INT(file_rows::kSketch, file_rows::at(g, 4).kind);
+  TEST_ASSERT_TRUE(file_rows::at(g, 4).uploaded);
+  TEST_ASSERT_EQUAL_INT(0, file_rows::at(g, 4).index);
+  TEST_ASSERT_EQUAL_INT(2, file_rows::at(g, 6).index);
+  TEST_ASSERT_EQUAL_INT(file_rows::kNothing, file_rows::at(g, 7).kind);
+  TEST_ASSERT_EQUAL_INT(file_rows::kNothing, file_rows::at(g, -1).kind);
+}
+
+void test_rows_an_empty_group_has_no_heading() {
+  Groups onlyUploaded = {0, 3, 0};
+  TEST_ASSERT_EQUAL_INT(4, file_rows::count(onlyUploaded));
+  TEST_ASSERT_EQUAL_INT(file_rows::kUploadedHeading, file_rows::at(onlyUploaded, 0).kind);
+  Groups onlyWaiting = {2, 0, 0};
+  TEST_ASSERT_EQUAL_INT(3, file_rows::count(onlyWaiting));
+  TEST_ASSERT_EQUAL_INT(file_rows::kWaitingHeading, file_rows::at(onlyWaiting, 0).kind);
+  Groups none = {0, 0, 0};
+  TEST_ASSERT_EQUAL_INT(0, file_rows::count(none));
+  TEST_ASSERT_EQUAL_INT(file_rows::kNothing, file_rows::at(none, 0).kind);
+}
+
+void test_rows_a_last_row_counts_those_not_listed() {
+  Groups g = {2, 198, 140};
+  TEST_ASSERT_EQUAL_INT(3 + 199 + 1, file_rows::count(g));
+  TEST_ASSERT_EQUAL_INT(file_rows::kSketch, file_rows::at(g, 201).kind);
+  TEST_ASSERT_EQUAL_INT(197, file_rows::at(g, 201).index);
+  TEST_ASSERT_EQUAL_INT(file_rows::kOlder, file_rows::at(g, 202).kind);
+}
+
+void test_rows_the_mark_starts_on_the_top_row() {
+  TEST_ASSERT_EQUAL_INT(0, file_rows::firstMark({2, 3, 0}));
+  TEST_ASSERT_EQUAL_INT(0, file_rows::firstMark({0, 3, 0}));
+  TEST_ASSERT_EQUAL_INT(-1, file_rows::firstMark({0, 0, 0}));
+}
+
+void test_rows_the_mark_stops_on_headings_and_recordings_alike() {
+  Groups g = {2, 3, 0};  // heading, 2 recordings, heading, 3 recordings
+  int row = 0;
+  for (int expected = 1; expected <= 6; ++expected) {
+    row = file_rows::step(g, row, +1);
+    TEST_ASSERT_EQUAL_INT(expected, row);
+  }
+  // Round at the ends, both ways.
+  TEST_ASSERT_EQUAL_INT(0, file_rows::step(g, 6, +1));
+  TEST_ASSERT_EQUAL_INT(6, file_rows::step(g, 0, -1));
+  TEST_ASSERT_EQUAL_INT(2, file_rows::step(g, 3, -1));
+}
+
+void test_rows_the_mark_skips_the_row_for_those_not_listed() {
+  Groups g = {0, 3, 50};  // heading, three recordings, "+ 50 older"
+  TEST_ASSERT_EQUAL_INT(0, file_rows::step(g, 3, +1));
+  TEST_ASSERT_EQUAL_INT(3, file_rows::step(g, 0, -1));
+}
+
+void test_rows_the_mark_stays_when_the_list_is_empty() {
+  Groups g = {0, 0, 0};
+  TEST_ASSERT_EQUAL_INT(-1, file_rows::step(g, -1, +1));
+}
+
+void test_rows_the_mark_finds_a_place_after_the_list_changed() {
+  // It was on the UPLOADED heading (row 3 of {2, 3}); then they were deleted.
+  Groups deleted = {2, 0, 0};
+  TEST_ASSERT_EQUAL_INT(2, file_rows::settle(deleted, 3));
+  // Still a place for the mark: it stays.
+  TEST_ASSERT_EQUAL_INT(4, file_rows::settle({2, 3, 0}, 4));
+  TEST_ASSERT_EQUAL_INT(0, file_rows::settle({2, 3, 0}, 0));
+  // Now the row for those not listed: up to the recording above it.
+  TEST_ASSERT_EQUAL_INT(3, file_rows::settle({0, 3, 50}, 4));
+  TEST_ASSERT_EQUAL_INT(-1, file_rows::settle({0, 0, 0}, 3));
+}
+
+void test_rows_scroll_to_keep_the_mark_and_its_neighbours_in_sight() {
+  Groups g = {2, 9, 0};  // 13 rows, 8 on the screen
+  // On the first recording, the heading above it shows.
+  TEST_ASSERT_EQUAL_INT(0, file_rows::scroll(g, 0, 1, 8));
+  // Moving down: nothing scrolls until the mark is one from the bottom.
+  TEST_ASSERT_EQUAL_INT(0, file_rows::scroll(g, 0, 6, 8));
+  TEST_ASSERT_EQUAL_INT(1, file_rows::scroll(g, 0, 7, 8));
+  // At the end of the list, the last row is at the bottom.
+  TEST_ASSERT_EQUAL_INT(5, file_rows::scroll(g, 4, 12, 8));
+  // Round to the top again.
+  TEST_ASSERT_EQUAL_INT(0, file_rows::scroll(g, 5, 1, 8));
+  // Moving up: scrolls when the mark is one from the top.
+  TEST_ASSERT_EQUAL_INT(5, file_rows::scroll(g, 5, 6, 8));
+  TEST_ASSERT_EQUAL_INT(4, file_rows::scroll(g, 5, 5, 8));
+}
+
+void test_rows_a_short_list_never_scrolls() {
+  Groups g = {2, 1, 0};  // 5 rows
+  for (int marked = 0; marked < 5; ++marked) TEST_ASSERT_EQUAL_INT(0, file_rows::scroll(g, 3, marked, 8));
+}
+
 // ---- File names ----
 
 void test_name_of_a_new_recording() {
@@ -450,6 +555,10 @@ void test_name_of_a_new_recording() {
   TEST_ASSERT_EQUAL_STRING("sketch012.wav", name);
   take_name::make(name, sizeof(name), 1234);
   TEST_ASSERT_EQUAL_STRING("sketch1234.wav", name);
+  // And the name such a file had before the renaming, both ways round.
+  take_name::makeOld(name, sizeof(name), 12);
+  TEST_ASSERT_EQUAL_STRING("take012.wav", name);
+  TEST_ASSERT_EQUAL_INT(12, take_name::number(name));
 }
 
 void test_name_gives_back_its_number() {
@@ -544,6 +653,16 @@ int main() {
   RUN_TEST(test_notice_clear_forgets_what_happened_but_not_the_sending);
   RUN_TEST(test_notice_with_too_many_waiting_the_oldest_gives_way);
   RUN_TEST(test_notice_works_when_the_clock_wraps);
+  RUN_TEST(test_rows_two_groups_each_under_its_heading);
+  RUN_TEST(test_rows_an_empty_group_has_no_heading);
+  RUN_TEST(test_rows_a_last_row_counts_those_not_listed);
+  RUN_TEST(test_rows_the_mark_starts_on_the_top_row);
+  RUN_TEST(test_rows_the_mark_stops_on_headings_and_recordings_alike);
+  RUN_TEST(test_rows_the_mark_skips_the_row_for_those_not_listed);
+  RUN_TEST(test_rows_the_mark_stays_when_the_list_is_empty);
+  RUN_TEST(test_rows_the_mark_finds_a_place_after_the_list_changed);
+  RUN_TEST(test_rows_scroll_to_keep_the_mark_and_its_neighbours_in_sight);
+  RUN_TEST(test_rows_a_short_list_never_scrolls);
   RUN_TEST(test_name_of_a_new_recording);
   RUN_TEST(test_name_gives_back_its_number);
   RUN_TEST(test_name_from_before_the_renaming_still_counts);
