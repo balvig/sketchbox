@@ -3,8 +3,9 @@
 // The network's name and password are kept in the device's memory, and that
 // network is tried for as long as it is out of reach. For entering them the
 // device opens its own open hotspot, named after the device, with a page (see
-// portal.cpp); saving restarts the device. The hotspot only opens when asked
-// for (openSetup), never by itself, and closes again with closeSetup.
+// portal.cpp); saving closes the hotspot and joins that network, without a
+// restart. The hotspot only opens when asked for (openSetup), never by
+// itself, and closes again with closeSetup.
 // Recording carries on throughout.
 //
 // start() and keepUp() block and belong to the network task. The rest may be
@@ -41,7 +42,8 @@ const String& seenNetworks();
 // The stored network's name, empty if none.
 String storedName();
 
-// Stores a network's name and password. The caller restarts the device.
+// Main loop: stores a network's name and password. The network task then
+// leaves the hotspot, or the network it is on, and joins that one.
 void save(const String& name, const String& password);
 
 // Main loop: opens the hotspot although a network is stored, for changing it

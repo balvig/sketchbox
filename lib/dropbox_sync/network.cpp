@@ -5,6 +5,7 @@
 #include <WiFi.h>
 
 #include <atomic>
+#include <mutex>
 
 namespace net {
 
@@ -18,6 +19,11 @@ Preferences store;
 DNSServer names;
 String deviceName = "Device";
 String wifiName, wifiPassword;  // of the network to join
+// New details saved on the page, waiting for the network task to take them
+// up. `details` guards these and wifiName, which the main loop reads.
+String newName, newPassword;
+std::atomic<bool> changed{false};
+std::mutex details;
 String seen;
 std::atomic<bool> hotspot{false};
 // What the main loop has asked the network task for: 1, open the hotspot;
@@ -92,6 +98,30 @@ void start() {
 }
 
 void keepUp() {
+  // Another network was entered on the page: leave the hotspot, or the
+  // network the device is on, and join that one. No restart, so a take
+  // being recorded carries on.
+  if (changed.exchange(false)) {
+    {
+      std::lock_guard<std::mutex> lock(details);
+      wifiName = newName;
+      wifiPassword = newPassword;
+    }
+    delay(500);  // let the page's reply go out
+    if (hotspot.load()) {
+      hotspot.store(false);
+      delay(100);
+      names.stop();
+      WiFi.softAPdisconnect(true);
+      Serial.println("wifi: hotspot closed");
+    } else {
+      WiFi.disconnect();
+      // (join() does nothing while the old network still counts as joined.)
+      for (int i = 0; i < 20 && WiFi.status() == WL_CONNECTED; ++i) delay(50);
+    }
+    Serial.printf("wifi: changing to \"%s\"\n", wifiName.c_str());
+    triedAt = millis() - kRejoinEveryMs - 1;  // join straight away
+  }
   int wanted = asked.load();
   if (wanted == 1 && !hotspot.load()) {
     openHotspot();
@@ -122,11 +152,18 @@ String address() {
 
 const String& seenNetworks() { return seen; }
 
-String storedName() { return wifiName; }
+String storedName() {
+  std::lock_guard<std::mutex> lock(details);
+  return wifiName;
+}
 
-void save(const String& newName, const String& newPassword) {
-  store.putString("name", newName);
-  store.putString("password", newPassword);
+void save(const String& name, const String& password) {
+  store.putString("name", name);
+  store.putString("password", password);
+  std::lock_guard<std::mutex> lock(details);
+  newName = name;
+  newPassword = password;
+  changed.store(true);
 }
 
 void openSetup() {

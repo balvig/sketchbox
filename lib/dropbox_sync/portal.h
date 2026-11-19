@@ -14,8 +14,4 @@ bool shown();
 // has an address (on the network, or its own setup hotspot).
 void handle();
 
-// True once new Wi-Fi details have been saved: the main loop should finish
-// what it is doing and restart the device.
-bool restartWanted();
-
 }  // namespace portal

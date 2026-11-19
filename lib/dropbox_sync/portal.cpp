@@ -12,7 +12,8 @@ namespace {
 // Exists only while the page is served, so that it costs no memory otherwise.
 WebServer* server = nullptr;
 bool wanted = false;
-bool restart = false;
+bool saved = false;  // new Wi-Fi details, a moment ago
+uint32_t savedAt = 0;
 
 // Plain on purpose: the system's own font and its light or dark colours.
 // Nothing is fetched from elsewhere: on the hotspot there is no internet.
@@ -48,7 +49,7 @@ String wifiForm() {
   form += F("'><datalist id=seen>");
   form += net::seenNetworks();
   form += F("</datalist><label for=p>Password</label><input id=p name=password type=password>"
-            "<button>Save and restart</button></form>"
+            "<button>Save</button></form>"
             "<p class=note>2.4 GHz networks only. If the device cannot join, it opens its own hotspot, ");
   form += net::name();
   form += F(", again.</p>");
@@ -97,11 +98,12 @@ void openPage() {
   server->on("/", HTTP_GET, showPage);
   server->on("/wifi", HTTP_GET, [] { server->send(200, "text/html", head("Change Wi-Fi") + wifiForm()); });
   server->on("/wifi", HTTP_POST, [] {
-    net::save(server->arg("name"), server->arg("password"));
     server->send(200, "text/html",
-                 head("Saved") + F("<p>The device is restarting and will join that network. "
+                 head("Saved") + F("<p>The device is joining that network now. "
                                    "You can close this page.</p>"));
-    restart = true;
+    net::save(server->arg("name"), server->arg("password"));
+    savedAt = millis();
+    saved = true;
   });
   server->on("/link", HTTP_POST, [] {
     dropbox::submitCode(server->arg("code"));
@@ -153,12 +155,16 @@ bool shown() {
 
 void handle() {
   net::service();
+  // New Wi-Fi details were saved: the page has done its job. (A moment
+  // later, so that its reply goes out first.)
+  if (saved && millis() - savedAt > 400) {
+    saved = false;
+    wanted = false;
+  }
   bool serve = shown() && !net::address().isEmpty();
   if (serve && !server) openPage();
   if (!serve && server) closePage();
   if (server) server->handleClient();
 }
-
-bool restartWanted() { return restart; }
 
 }  // namespace portal

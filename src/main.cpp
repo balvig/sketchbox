@@ -992,13 +992,6 @@ void loop() {
     takelist::refresh();
   }
   wasSending = dropsync::busy();
-  // New Wi-Fi details were saved: end the take properly, then start afresh.
-  if (dropsync::restartWanted()) {
-    if (armed) toggleArmed();
-    if (phase.load() == kFinishing) finishTake();
-    delay(500);  // let the page's reply go out
-    ESP.restart();
-  }
 
   uint32_t now = millis();
   if (now - meterAt >= 40) {
@@ -1021,6 +1014,13 @@ void loop() {
   view.notice = notice.words;
   view.noticeKind = (ui::Notice)notice.kind;
   view.progress = dropsync::percent();
+  // Which recording is on its way: the digits in its name ("sketch012").
+  view.sending = 0;
+  if (dropsync::busy()) {
+    const char* digits = dropsync::fileName();
+    while (*digits && (*digits < '0' || *digits > '9')) ++digits;
+    view.sending = atoi(digits);
+  }
   view.clearing = clearing;
   view.cleared = cleared;
   view.clearingWaiting = clearingWaiting;

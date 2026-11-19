@@ -62,9 +62,11 @@ void tick(uint32_t ms) {
   if (wifi == kOpening && clockMs - openingAt > 3000) wifi = kHotspot;
   if (percent >= 0) {
     percent = (clockMs / 300) % 101;
-    say(ui::kSending, "sketch011");
+    say(ui::kSending, "sketch010");
     recorder.progress = percent;
   }
+  // The oldest of the two that are waiting goes first, as on the device.
+  recorder.sending = percent >= 0 && !allUploaded && takes >= 2 ? takes - 1 : 0;
   if (recorder.state == ui::Recorder::kRecording) recorder.seconds = 754 + (clockMs - 100000) / 1000;
   if (recorder.formatting && clockMs - formatAt > 6000) {
     recorder.formatting = recorder.cardUnreadable = false;
@@ -111,7 +113,6 @@ const char* networkName() { return sim::wifi == sim::kHotspot ? "Sketchbox-M5" :
 int signal() { return online() ? -52 : 0; }
 bool linked() { return sim::linked; }
 int percent() { return sim::percent; }
-bool restartWanted() { return false; }
 }  // namespace dropsync
 
 // ---- ... and of the list of takes on the card ----
@@ -287,6 +288,9 @@ const Scene kScenes[] = {
     {"files-delete-one-uploaded", nullptr, "abccccb"},
     {"files-one-deleted", nullptr, "abccbc"},
     {"files-scrolled", nullptr, "abcccccccccc"},
+    {"files-sending", [] { percent = 0; }, "a"},
+    {"files-sending-further", [] { percent = 0; }, "awww"},
+    {"files-sending-marked", [] { percent = 0; }, "abcc"},
     {"files-all-uploaded", [] { allUploaded = true; }, "ab"},
     {"files-hundreds", [] { takes = 340; }, "a"},
     {"files-hundreds-end", [] { takes = 340; }, "aba"},

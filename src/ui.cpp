@@ -62,6 +62,8 @@ bool fresh = true;  // the screen has just changed: draw all of it
 // Since it may come up just as a button is being pressed for something
 // else, and a yes erases the card, presses are ignored for its first second.
 bool cardQuestion = false;
+int sendingNow = 0;  // the recording being uploaded, 0 if none; and how far, in percent
+int sendingProgress = 0;
 uint32_t cardQuestionAt = 0;
 constexpr uint32_t kQuestionDeafMs = 1000;
 bool editing = false;  // SETUP: in the settings, where left and right are up and down
@@ -707,6 +709,23 @@ void tag(int right, int y, const char* words) {
 
 
 
+// The recording on its way to Dropbox has a bar at the right end of its row,
+// as the notice on TAPE has, in place of its length. Drawn over itself as
+// the upload gets on.
+constexpr int kRowBarW = 64;
+
+void drawRowBar(int line, int progress) {
+  int x = 312 - kRowBarW, y = 24 + line * 24 + 7;
+  int full = kRowBarW - 4, done = full * constrain(progress, 0, 100) / 100;
+  lcd.drawRect(x, y, kRowBarW, 9, kDim);
+  lcd.fillRect(x + 2, y + 2, done, 5, accent);
+  lcd.fillRect(x + 2 + done, y + 2, full - done, 5, kBlack);
+}
+
+bool beingSent(const file_rows::Row& row) {
+  return sendingNow && row.kind == file_rows::kSketch && !row.uploaded && takeOn(row).number == sendingNow;
+}
+
 // One line of the list: `line` on the screen, `index` among the rows.
 void drawFileRow(int line, int index) {
   int y = 24 + line * 24;
@@ -721,7 +740,7 @@ void drawFileRow(int line, int index) {
     // (Shown on the marked row only.)
     case file_rows::kWaitingHeading:
       lcd.drawFastHLine(8, y + 23, 304, kDim);
-      snprintf(text, sizeof(text), "WAITING  %d", takelist::waiting());
+      snprintf(text, sizeof(text), "NOT UPLOADED  %d", takelist::waiting());
       smallText(1, here ? kInk : kDim);
       lcd.drawString(text, 8, y + 10);
       if (here) tag(312, y + 10, "DELETE?");
@@ -740,8 +759,11 @@ void drawFileRow(int line, int index) {
       // In the list, the marked row stands out and the others step back.
       smallText(2, !browsing || here ? kInk : kDim);
       lcd.drawString(text, 8, y + 4);
-      // Its length; on the marked row, what pressing does instead.
-      if (here) {
+      // Its length; on the marked row, what pressing does instead. While it
+      // is being uploaded, how far that has got: it cannot be deleted then.
+      if (beingSent(row)) {
+        drawRowBar(line, sendingProgress);
+      } else if (here) {
         tag(312, y + 8, "DELETE?");
       } else {
         snprintf(text, sizeof(text), "%u:%02u", (unsigned)(take.seconds / 60), (unsigned)(take.seconds % 60));
@@ -858,7 +880,7 @@ void drawClearHeading(int count, int most, Colour colour, bool ofWaiting, bool a
   smallText(2, colour);
   if (all) {
     lcd.setTextPadding(0);
-    lcd.drawString(ofWaiting ? "WAITING" : "UPLOADED", x, 48);
+    lcd.drawString(ofWaiting ? "NOT UPLOADED" : "UPLOADED", x, 48);
   }
   lcd.setTextPadding(8 * 12);  // "SKETCHES" becomes "SKETCH" at one
   lcd.drawString(count == 1 ? "SKETCH" : "SKETCHES", x, 68);
@@ -991,12 +1013,23 @@ void drawFiles(const Recorder& r) {
   } else {
     // What pressing does to the marked row: a heading's whole group, or the
     // one recording.
-    drawBottom("DELETE?", fresh, "UP", "DOWN", 1);
+    // (Nothing, for the recording that is being uploaded.)
+    drawBottom(beingSent(on) ? "UPLOADING" : "DELETE?", fresh, "UP", "DOWN", 1);
   }
 
   // When only the mark has moved, only the two rows it left and reached are
   // drawn again.
-  bool everything = fresh || lastVersion != takelist::version() || lastFirst != firstRow || lastBrowsing != browsing;
+  static int lastSending = 0, lastProgress = -1;
+  bool everything = fresh || lastVersion != takelist::version() || lastFirst != firstRow ||
+                    lastBrowsing != browsing || lastSending != sendingNow;
+  // Only the upload has got further: only its bar is drawn again.
+  if (!everything && sendingNow && lastProgress != sendingProgress) {
+    for (int line = 0; line < kRows; ++line) {
+      if (beingSent(file_rows::at(groups, firstRow + line))) drawRowBar(line, sendingProgress);
+    }
+  }
+  lastSending = sendingNow;
+  lastProgress = sendingProgress;
   if (!everything && lastMarked == marked) return;
   int was = lastMarked;
   lastVersion = takelist::version();
@@ -1168,7 +1201,8 @@ Action press(int button, bool held) {
         file_rows::Row row = file_rows::at(groups, marked);
         if (row.kind == file_rows::kUploadedHeading) confirmClear = 1;
         if (row.kind == file_rows::kWaitingHeading) confirmClear = 2;
-        if (row.kind == file_rows::kSketch) {
+        // (Not the one being uploaded: it is left alone until that is done.)
+        if (row.kind == file_rows::kSketch && !beingSent(row)) {
           one = takeOn(row);
           confirmClear = 3;
         }
@@ -1243,6 +1277,8 @@ void draw(const Recorder& recorder) {
     }
   }
   if (!recorder.cardUnreadable) cardQuestion = false;  // taken out, or read after all
+  sendingNow = recorder.sending;
+  sendingProgress = recorder.progress;
   bool over = cardQuestion || recorder.formatting;
   if (over != wasOver) fresh = true;  // the screen under it is drawn again when it goes
   wasOver = over;

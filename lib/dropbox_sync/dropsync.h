@@ -63,7 +63,9 @@ void showPage(bool on);
 
 // The user wants another Wi-Fi network. On the network: showPage(true). Off
 // it: opens the setup hotspot, which takes a few seconds; settingUp() is true
-// until setupMode() is.
+// until setupMode() is. Once new details are saved on the page the device
+// leaves the hotspot (or the network it was on) and joins that network by
+// itself, without a restart; the page is then no longer shown.
 void changeWifi();
 bool settingUp();
 
@@ -85,9 +87,5 @@ const char* networkName();
 int signal();
 bool linked();
 int percent();
-
-// True once new Wi-Fi details were saved on the page: finish what is going
-// on and restart the device (ESP.restart()).
-bool restartWanted();
 
 }  // namespace dropsync

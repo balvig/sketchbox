@@ -61,6 +61,7 @@ struct Recorder {
   bool cardUnreadable;   // a card is in the slot, but it cannot be read
   int cardAsked;         // goes up each time the screen should ask whether to format it
   bool formatting;       // it is about to be formatted: nothing moves until that is done
+  int sending;           // the number of the recording being uploaded, 0 if none (progress says how far)
 };
 
 void begin();

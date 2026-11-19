@@ -23,8 +23,7 @@ void setup() {
 }
 
 void loop() {
-  dropsync::service();                       // every pass
-  if (dropsync::restartWanted()) ESP.restart();  // after finishing any open file
+  dropsync::service();  // every pass
 }
 ```
 

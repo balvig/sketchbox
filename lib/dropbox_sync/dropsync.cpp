@@ -150,8 +150,6 @@ const char* address() {
   return text;
 }
 
-bool restartWanted() { return portal::restartWanted(); }
-
 void changeWifi() {
   if (net::online()) {
     portal::show(true);

@@ -703,6 +703,42 @@ the heading starts on the same row as the group questions' big number
 where the group questions have it at 112 (`kQuestionTop`,
 `kQuestionAsks` in ui.cpp). Flashed to the Fire.
 
+No restart after entering a Wi-Fi network (19 Nov 2026, Jens asked "does
+the device really have to restart after configuring wifi?"; it did not,
+the restart dated from before the hotspot could be opened and closed
+while running). Saving on the page now hands the name and password to the
+network task (`net::save`, then `keepUp` in network.cpp), which half a
+second later, so that the page's reply goes out, closes the hotspot, or
+leaves the network it was on, and joins the new one. A take being
+recorded carries on; before, it was ended. The page says "The device is
+joining that network now", its button is "Save", and it stops being
+served for Wi-Fi once saved. The code on the screen goes away by itself
+when the hotspot closes and SETUP shows the WI-FI row, RECONNECTING until
+joined. `dropsync::restartWanted()` is gone from the library, its README
+and main.cpp. As before, a wrong password is not noticed: the row stays on
+RECONNECTING and the old network is forgotten. Built for both cores and
+flashed to the Fire; NOT yet tried, neither from the hotspot nor from a
+network the device is on. To watch on the Basic when it is tried there:
+uploads after a change of network, since the restart also gave them fresh
+memory (they stall below about 50 KB free). This replaces "saving
+restarts the device" in Step 6 above.
+
+A bar on FILES for the recording being uploaded, and NOT UPLOADED (19
+Nov 2026, Jens: "can we show progress bars for things being uploaded on
+the files list too? (maybe "waiting" isn't the right subtitle either").
+The row of the recording on its way to Dropbox has a bar at its right end
+in place of its length, the same kind as the notice's on TAPE
+(`drawRowBar` in ui.cpp; `ui::Recorder::sending` is its number, 0 if
+none). Only the bar is drawn again as the upload gets on. With the mark on
+that row the bar stays (no "DELETE?"), the middle label says UPLOADING and
+a press does nothing: main.cpp would refuse to delete it anyway. Uploads
+go oldest first, so the bar is on the group's bottom row. The group's
+heading is NOT UPLOADED, my choice of word, not yet Jens's: WAITING did
+not fit a recording that is on its way. Its delete question reads "2 NOT
+UPLOADED / SKETCHES". In the code and in older sections here the group is
+still "waiting". Scenes `files-sending*`. Seen in the simulator only;
+flashed to the Fire, which has no Wi-Fi or Dropbox set up yet.
+
 Next, in order: more comments from Jens on the screens, if any. On the Fire, repeat the upload test alone
 and during a take. Since the audio driver's buffers were shrunk, a take on
 the Basic recorded with no dropped frames and a longest capture gap of 5 ms;
