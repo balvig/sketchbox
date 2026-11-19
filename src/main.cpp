@@ -21,6 +21,7 @@
 
 #include "config.h"
 #include "byte_ring.h"
+#include "card_watch.h"
 #include "dropsync.h"
 #include "held_blocks.h"
 #include "loud_steps.h"
@@ -39,6 +40,7 @@ constexpr size_t kBlockBytes = kBlockFrames * 4;  // as read: 16-bit stereo
 constexpr size_t kMonoBytes = kBlockFrames * 2;   // as kept: the left channel
 constexpr size_t kWriteBytes = 4096;  // one write to the card
 constexpr uint32_t kFlushEveryMs = 2000;  // at most this much of a take is lost by switching off
+constexpr uint32_t kCardLookEveryMs = 1000;  // while there is no card: how soon one put in is noticed
 using wav::kHeaderSize;
 constexpr uint8_t kModuleAddress = 0x33;  // the module's own controller
 constexpr uint8_t kCodecAddress = 0x10;   // the ES8388 itself
@@ -105,6 +107,16 @@ uint32_t takeBytes = 0;
 uint32_t takeStartedMs = 0;
 uint32_t slowestWriteMs = 0;
 bool cardReady = false;
+// The card library has a card mounted. It goes on believing so after the card
+// is pulled out; watchCard() is what finds out.
+bool cardMounted = false;
+CardWatch cardWatch;
+// A card is in the slot but cannot be read: the screen asks whether to
+// format it, each time cardAsked goes up (ui.cpp), and after a yes
+// formatWanted is set until it has been done.
+bool cardUnreadable = false;
+int cardAsked = 0;
+bool formatWanted = false;
 Preferences settings;
 int gainStep = 0;  // 0 to 4, in steps of 6 dB
 // What the TAPE screen says has happened. Things that happen close together
@@ -248,6 +260,8 @@ void repairTakes() {
 bool mountCard() {
   // The card shares the display's SPI bus; M5Unified knows the chip-select pin.
   cardReady = SD.begin(M5.getPin(m5::pin_name_t::sd_spi_cs), SPI, 25000000);
+  cardMounted = cardReady;
+  if (cardReady) cardUnreadable = false;
   if (cardReady) repairTakes();
   return cardReady;
 }
@@ -414,6 +428,107 @@ void toggleArmed() {
   if (phase.compare_exchange_strong(expected, kFinishing) || expected == kRecording) {
     phase.store(kFinishing);
   }
+}
+
+// Is there a card in the slot? Asks whatever is there to reset itself, the
+// first step of starting any card: a card answers "idle" within a few bytes.
+// A millisecond or two, where the card library's own attempt takes over half
+// a second to fail on an empty slot (which, done every second, would freeze
+// the screen and lose button presses). Only for a slot the library has no
+// card mounted in: the reset would pull a mounted card from under it.
+bool cardAnswers() {
+  const int select = M5.getPin(m5::pin_name_t::sd_spi_cs);
+  static const uint8_t reset[] = {0x40, 0, 0, 0, 0, 0x95};  // "go idle", with its checksum
+  uint8_t answer = 0xFF;
+  pinMode(select, OUTPUT);
+  digitalWrite(select, HIGH);
+  SPI.beginTransaction(SPISettings(400000, MSBFIRST, SPI_MODE0));
+  for (int attempt = 0; attempt < 2 && answer != 0x01; ++attempt) {
+    for (int i = 0; i < 10; ++i) SPI.transfer(0xFF);  // clocks, for a card that has just got power
+    digitalWrite(select, LOW);
+    for (uint8_t byte : reset) SPI.transfer(byte);
+    answer = 0xFF;
+    for (int i = 0; i < 16 && (answer & 0x80); ++i) answer = SPI.transfer(0xFF);
+    digitalWrite(select, HIGH);
+    SPI.transfer(0xFF);
+  }
+  SPI.endTransaction();
+  return answer == 0x01;
+}
+
+// A card can be put in without switching off. Called about once a second,
+// and only while the lamp says NO CARD: with a working card in the slot
+// nothing is looked at (Jens did not want the card polled all the time), so
+// a card taken out is found only when the next take cannot be written, as
+// before. What to do about what is found is decided in
+// lib/recorder/card_watch.h, which has tests. Nothing is said on the screen:
+// the lamp on TAPE changes (Jens: the lamp is enough).
+void watchCard() {
+  bool there;
+  if (cardMounted) {
+    uint8_t sector[512];
+    there = SD.readRAW(sector, 0);  // any read will do: it fails without a card
+  } else {
+    there = cardAnswers();
+    if (!there) cardUnreadable = false;  // nothing in the slot
+  }
+  switch (cardWatch.look(cardMounted, there)) {
+    case CardWatch::kLetGo: {
+      // The card that failed has gone (one that failed but is still there
+      // stays mounted: FILES can still list it and delete from it, if it is
+      // full, say). Nothing may still hold a file when it is unmounted.
+      if (take) take.close();
+      takelist::forget();
+      SD.end();
+      cardMounted = cardReady = false;
+      takelist::refresh();
+      Serial.println("card: taken out");
+      break;
+    }
+    case CardWatch::kMount:
+      if (!mountCard()) {
+        Serial.println("card: one was put in, but it cannot be read");
+        // That was its last try: the screen asks whether to format it.
+        if (cardWatch.givenUp()) {
+          cardUnreadable = true;
+          ++cardAsked;
+        }
+        break;
+      }
+      Serial.println("card: put in");
+      loadNextIndex();
+      takelist::refresh();
+      dropsync::lookNow();
+      if (armed && phase.load() == kDisarmed) startListening();
+      break;
+    default:
+      break;
+  }
+}
+
+// Erases the card and gives it a file system this firmware can read: asked
+// for on the screen, for a card that cannot be read. The card library does
+// it as part of mounting, and only if the card really has no file system it
+// knows; one that can be read after all is simply mounted, untouched. It
+// takes a while, and the screen stands still meanwhile.
+void formatCard() {
+  if (cardMounted || phase.load() != kDisarmed) return;
+  Serial.println("card: formatting, if it has no file system");
+  uint32_t began = millis();
+  cardReady = cardMounted =
+      SD.begin(M5.getPin(m5::pin_name_t::sd_spi_cs), SPI, 25000000, "/sd", 5, true);
+  Serial.printf("card: %s after %u ms\n", cardReady ? "ready" : "still cannot be read",
+                (unsigned)(millis() - began));
+  if (!cardReady) {
+    say(ui::kProblem, "Could not format");
+    return;
+  }
+  cardUnreadable = false;
+  say(ui::kCleared, "Card formatted");
+  loadNextIndex();
+  takelist::refresh();
+  dropsync::lookNow();
+  if (armed) startListening();
 }
 
 // For the Dropbox syncing: a file in the card's top folder is ready to be
@@ -625,7 +740,24 @@ void act(ui::Action action) {
   static int gainBefore = 0, loudBefore = config::kLoudPercent;  // for cancelling a change
   switch (action) {
     case ui::kArm:
-      toggleArmed();
+      // Armed but not listening (no card, or the card failed): the button
+      // shows the record dot, and a press tries the card again. Before, it
+      // disarmed, which showed nothing, and it took a second press to try.
+      if (armed && phase.load() == kDisarmed) {
+        say(ui::kQuiet, "");
+        startListening();
+      } else {
+        toggleArmed();
+      }
+      // Still nothing, although a card is in the slot: ask (again) whether
+      // to format it.
+      if (armed && !cardReady && !cardMounted && cardAnswers()) {
+        cardUnreadable = true;
+        ++cardAsked;
+      }
+      break;
+    case ui::kFormatCard:
+      formatWanted = true;
       break;
     case ui::kDeleteOne:
       deleteOne(ui::chosen());
@@ -837,6 +969,14 @@ void loop() {
   }
   if (phase.load() == kFinishing) finishTake();
   if (clearing && phase.load() != kRecording) clearStep();
+  // No card, or it failed: has one been put in? Only looked at then, and
+  // not while an upload or a delete may still hold a file on the old one.
+  static uint32_t cardLookedAt = 0;
+  if (!cardReady && phase.load() == kDisarmed && !clearing && !dropsync::busy() &&
+      millis() - cardLookedAt >= kCardLookEveryMs) {
+    cardLookedAt = millis();
+    watchCard();
+  }
   // Dropbox syncing. An upload's progress is the notice while it runs, and
   // its outcome when it ends.
   static bool wasSending = false;
@@ -884,6 +1024,15 @@ void loop() {
   view.clearing = clearing;
   view.cleared = cleared;
   view.clearingWaiting = clearingWaiting;
+  view.cardUnreadable = cardUnreadable;
+  view.cardAsked = cardAsked;
+  view.formatting = formatWanted;
   ui::draw(view);
+  // Formatting was asked for: the screen says so now, and nothing more
+  // happens here until it is done.
+  if (formatWanted) {
+    formatWanted = false;
+    formatCard();
+  }
   delay(1);
 }

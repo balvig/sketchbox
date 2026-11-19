@@ -56,6 +56,14 @@ enum Setting { kWifi, kDropbox, kInputGain, kTrigger, kColour, kSettings };
 
 int screen = kTape;
 bool fresh = true;  // the screen has just changed: draw all of it
+
+// A card that cannot be read: the question whether to erase and format it
+// comes up by itself, over whatever screen is showing (Jens, 19 Nov 2026).
+// Since it may come up just as a button is being pressed for something
+// else, and a yes erases the card, presses are ignored for its first second.
+bool cardQuestion = false;
+uint32_t cardQuestionAt = 0;
+constexpr uint32_t kQuestionDeafMs = 1000;
 bool editing = false;  // SETUP: in the settings, where left and right are up and down
 int setting = 0;       // SETUP: which item the middle button acts on
 int codeFor = -1;           // SETUP: the row (kWifi or kDropbox) whose code was asked for
@@ -439,7 +447,8 @@ void drawTape(const Recorder& r) {
   // will start a take, hollow when not armed.
   bool stateChanged = fresh || r.state != lastState;
   Colour stateColour = !r.cardReady ? kRed : recording ? kRed : r.state == Recorder::kReady ? kGreen : kDim;
-  const char* word = !r.cardReady ? "NO CARD" : recording ? "REC" : r.state == Recorder::kReady ? "READY" : "OFF";
+  const char* word = !r.cardReady ? (r.cardUnreadable ? "UNREADABLE" : "NO CARD")
+                     : recording ? "REC" : r.state == Recorder::kReady ? "READY" : "OFF";
   stateName.show(word, stateColour, fresh);
   int dot = r.state == Recorder::kOff || !r.cardReady ? 0 : recording && now % 1000 >= 500 ? 1 : 2;
   if (stateChanged || dot != lastDot) {
@@ -820,6 +829,13 @@ void drawNoFiles(bool reading, bool replacing) {
 // ---- Clearing the card ----
 // A big number, as on the counter, and a few words.
 
+// A question with a heading in words (one recording, a card that cannot be
+// read) starts on the same row as the big number does, and has the same 23
+// empty rows between its heading and the line in the accent colour (the
+// number is 46 rows high, the words 21).
+constexpr int kQuestionTop = 43;
+constexpr int kQuestionAsks = 87;
+
 // The number of recordings, in the counter's digits, with what it counts
 // beside it. `most` is the number the layout is made for: during a
 // countdown the one it started at, so that the words stay where they are
@@ -896,12 +912,9 @@ void drawFiles(const Recorder& r) {
     lcd.setTextSize(3);
     lcd.setTextDatum(top_left);
     lcd.setTextColor(kInk, kBlack);
-    lcd.drawString(text, 16, 46);
-    snprintf(text, sizeof(text), "%u:%02u", (unsigned)(one.seconds / 60), (unsigned)(one.seconds % 60));
-    smallText(2, kDim);
-    lcd.drawString(text, 16, 78);
+    lcd.drawString(text, 16, kQuestionTop);
     smallText(2, accent);
-    lcd.drawString("DELETE FROM CARD?", 16, 112);
+    lcd.drawString("DELETE FROM CARD?", 16, kQuestionAsks);
     return;
   }
   if (confirmClear) {
@@ -1004,7 +1017,8 @@ void begin() {
   memory.begin("sketchbox");
   // An unknown or missing name gives the first colour. The key "colour" held
   // a place in the list before 18 Nov 2026 and is no longer read.
-  String name = memory.getString("accent", "");
+  // (Asked for only if it is there: reading a missing name logs an error.)
+  String name = memory.isKey("accent") ? memory.getString("accent", "") : String();
   accentIndex = 0;
   for (int i = 0; i < kAccentCount; ++i) {
     if (name == kAccentNames[i]) accentIndex = i;
@@ -1035,6 +1049,13 @@ Action adjust(int step) {
 }
 
 Action press(int button, bool held) {
+  // The question about a card that cannot be read: left says no, right says
+  // yes, the middle button puts it away.
+  if (cardQuestion) {
+    if (millis() - cardQuestionAt < kQuestionDeafMs) return kNothing;
+    cardQuestion = false;
+    return button == 2 ? kFormatCard : kNothing;
+  }
   if (button != 1) {
     if (held) return kNothing;
     int step = button == 0 ? -1 : 1;
@@ -1168,7 +1189,8 @@ Action buttons() {
       repeatAt = millis() + 400;
       return press(number, false);
     }
-    if (screen == kFiles && browsing && !confirmClear && button.isPressed() && (int32_t)(millis() - repeatAt) >= 0) {
+    if (screen == kFiles && browsing && !confirmClear && !cardQuestion && button.isPressed() &&
+        (int32_t)(millis() - repeatAt) >= 0) {
       repeatAt = millis() + 70;
       return press(number, false);
     }
@@ -1182,12 +1204,57 @@ Action buttons() {
   return M5.BtnB.wasPressed() ? press(1, false) : kNothing;
 }
 
+// ---- A card that cannot be read ----
+// The question whether to erase and format it, laid out like the questions
+// about deleting; and, after a yes, the same screen saying that it is being
+// done. Formatting takes some seconds (8 on the first card tried) and
+// nothing on the screen moves meanwhile (the card and the display share
+// their wires), so it says so.
+void drawCardQuestion(bool formatting) {
+  static bool lastFormatting = false;
+  if (formatting) {
+    drawBottom("", fresh, "", "");
+  } else {
+    drawBottom("", fresh, "NO", "YES");
+  }
+  if (!fresh && formatting == lastFormatting) return;
+  lastFormatting = formatting;
+  lcd.setFont(&fonts::Font0);
+  lcd.setTextSize(3);
+  lcd.setTextDatum(top_left);
+  lcd.setTextColor(kInk, kBlack);
+  lcd.setTextPadding(15 * 18);  // covers the other words when one becomes the other
+  lcd.drawString(formatting ? "CARD" : "CARD UNREADABLE", 16, kQuestionTop);
+  smallText(2, accent);
+  lcd.setTextPadding(17 * 12);
+  lcd.drawString(formatting ? "FORMATTING..." : "ERASE AND FORMAT?", 16, kQuestionAsks);
+  lcd.setTextPadding(0);
+}
+
 void draw(const Recorder& recorder) {
   static bool started = false;
+  static int lastAsked = 0;
+  static bool wasOver = false;
+  if (recorder.cardAsked != lastAsked) {
+    lastAsked = recorder.cardAsked;
+    if (recorder.cardUnreadable && !cardQuestion) {
+      cardQuestion = true;
+      cardQuestionAt = millis();
+    }
+  }
+  if (!recorder.cardUnreadable) cardQuestion = false;  // taken out, or read after all
+  bool over = cardQuestion || recorder.formatting;
+  if (over != wasOver) fresh = true;  // the screen under it is drawn again when it goes
+  wasOver = over;
   takelist::service(screen == kFiles);
   if (fresh) lcd.fillRect(0, kTopLine + 1, 320, kBottomLine - kTopLine - 1, kBlack);
   drawTop(!started);
   started = true;
+  if (over) {
+    drawCardQuestion(recorder.formatting);
+    fresh = false;
+    return;
+  }
   switch (screen) {
     case kTape:
       drawTape(recorder);

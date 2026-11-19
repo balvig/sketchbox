@@ -21,6 +21,10 @@ struct Take {
 // The card's contents have changed: read them again when next wanted.
 void refresh();
 
+// The card has been taken out: gives up a reading in progress. Call before
+// the card is unmounted, then refresh() as usual.
+void forget();
+
 // Call on every pass of the main loop. Reads only while `wanted`.
 void service(bool wanted);
 

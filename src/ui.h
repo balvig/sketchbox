@@ -27,6 +27,7 @@ enum Action {
   kClearUploaded,  // delete the uploaded recordings from the card
   kClearWaiting,   // delete those not yet uploaded: they are gone for good
   kDeleteOne,      // delete one recording: chosen() says which
+  kFormatCard,     // erase the card that cannot be read and format it
 };
 
 // What kind of thing the notice on TAPE is about: each has an icon.
@@ -57,6 +58,9 @@ struct Recorder {
   bool clearing;       // recordings are being deleted from the card
   int cleared;         // how many so far
   bool clearingWaiting;  // which: those not yet uploaded (true) or the uploaded ones
+  bool cardUnreadable;   // a card is in the slot, but it cannot be read
+  int cardAsked;         // goes up each time the screen should ask whether to format it
+  bool formatting;       // it is about to be formatted: nothing moves until that is done
 };
 
 void begin();

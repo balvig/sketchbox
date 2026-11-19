@@ -33,7 +33,8 @@ figcaption { margin-top:6px; color:var(--dim); font-size:13px; }
 Made again each time that code changes. Colours on the real panel differ a little.</p></header>
 """
 
-GROUPS = [("tape", "TAPE"), ("setup", "SETUP"), ("code", "SETUP, the code to scan"), ("files", "FILES")]
+GROUPS = [("tape", "TAPE"), ("setup", "SETUP"), ("code", "SETUP, the code to scan"), ("files", "FILES"),
+          ("card", "CARD that cannot be read")]
 
 
 def take_pictures(source, target, env):
@@ -57,6 +58,12 @@ def take_pictures(source, target, env):
             page += ('<figure><img src="data:image/png;base64,%s" alt="%s: %s" width=640 height=480>'
                      "<figcaption>%s</figcaption></figure>") % (data, title, caption, caption)
         page += "</div>"
+    # A scene whose name starts with none of the above would otherwise be
+    # left off the page without a word (the card scenes were, at first).
+    known = [prefix for prefix, _ in GROUPS]
+    missed = [n for n in names if n.split("-")[0] not in known]
+    if missed:
+        raise SystemExit("no group in sim/after_build.py for: " + ", ".join(missed))
     page += "</main>"
     with open(os.path.join(FOLDER, "index.html"), "w") as f:
         f.write(page)

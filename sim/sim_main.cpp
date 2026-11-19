@@ -49,6 +49,7 @@ extern ui::Recorder recorder;
 void say(ui::Notice kind, const char* words);
 ui::Recorder recorder = {ui::Recorder::kReady, true, 12, 0, 0, false, 1310, 0, "", ui::kQuiet, 0, false, 0, false};
 bool sound = false;  // a made-up signal on the input
+uint32_t formatAt = 0;  // when the made-up formatting began (it takes 6 s)
 
 void say(ui::Notice kind, const char* words) {
   recorder.noticeKind = kind;
@@ -65,6 +66,11 @@ void tick(uint32_t ms) {
     recorder.progress = percent;
   }
   if (recorder.state == ui::Recorder::kRecording) recorder.seconds = 754 + (clockMs - 100000) / 1000;
+  if (recorder.formatting && clockMs - formatAt > 6000) {
+    recorder.formatting = recorder.cardUnreadable = false;
+    recorder.cardReady = true;
+    say(ui::kCleared, "Card formatted");
+  }
   // Something like music: a level that wanders.
   float wander = 0.5f + 0.5f * sinf(clockMs / 130.0f) * sinf(clockMs / 47.0f);
   recorder.level = sound || recorder.state == ui::Recorder::kRecording ? (int)(2000 + 20000 * wander) : 40;
@@ -186,7 +192,16 @@ void act(ui::Action action) {
       break;
     }
     case ui::kArm:
+      // With a card that cannot be read, the press brings the question back.
+      if (recorder.cardUnreadable) {
+        ++recorder.cardAsked;
+        break;
+      }
       recorder.state = recorder.state == ui::Recorder::kOff ? ui::Recorder::kReady : ui::Recorder::kOff;
+      break;
+    case ui::kFormatCard:
+      recorder.formatting = true;
+      formatAt = clockMs;
       break;
     case ui::kGainUp:
       recorder.gainDb = min(recorder.gainDb + 6, 24);
@@ -290,6 +305,12 @@ const Scene kScenes[] = {
     {"files-clearing-2-to-1", [] { takes = 4; recorder.clearing = true; }, "ak"},
     {"files-clearing-waiting", [] { recorder.clearing = true; recorder.clearingWaiting = true; recorder.cleared = 1; }, "a"},
     {"tape-cleared", [] { say(ui::kCleared, "9 deleted"); }, ""},
+    // A card that cannot be read is put in: the question comes up by itself.
+    {"card-question", nullptr, "q"},
+    {"card-question-over-files", nullptr, "aq"},
+    {"card-question-no", nullptr, "qwa"},
+    {"card-formatting", nullptr, "qwc"},
+    {"card-formatted", nullptr, "qwcww"},
 };
 
 void press(char key) {
@@ -298,6 +319,11 @@ void press(char key) {
   if (key == 'c') act(ui::press(2, false));
   if (key == 'h') act(ui::press(1, true));
   if (key == 'l') ++listVersion;  // the card has been read (again)
+  if (key == 'q') {  // a card that cannot be read is put in
+    recorder.cardReady = false;
+    recorder.cardUnreadable = true;
+    ++recorder.cardAsked;
+  }
   if (key == 'k') ++recorder.cleared;  // one more recording deleted, during a countdown
   if (key == 'n') {  // the notice changes: the old one slides away, the new one in
     say(ui::kSent, "sketch011 uploaded");
@@ -350,7 +376,17 @@ int live(bool* running) {
                            : recorder.state == ui::Recorder::kRecording ? ui::Recorder::kOff
                            : ui::Recorder::kReady;
           break;
-        case SDL_SCANCODE_C: recorder.cardReady = !recorder.cardReady; break;
+        case SDL_SCANCODE_C:  // in and read, none, in but cannot be read
+          if (recorder.cardReady) {
+            recorder.cardReady = false;
+          } else if (!recorder.cardUnreadable) {
+            recorder.cardUnreadable = true;
+            ++recorder.cardAsked;
+          } else {
+            recorder.cardUnreadable = false;
+            recorder.cardReady = true;
+          }
+          break;
         case SDL_SCANCODE_G: recorder.gainDb = (recorder.gainDb + 6) % 30; break;
         case SDL_SCANCODE_T:
           takes = takes == 11 ? 340 : takes == 340 ? 3 : takes == 3 ? 0 : 11;

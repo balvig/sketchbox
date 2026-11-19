@@ -50,6 +50,12 @@ void finish() {
 
 void refresh() { stale = true; }
 
+void forget() {
+  if (busy) folder.close();
+  busy = false;
+  stale = true;
+}
+
 void service(bool wanted) {
   if (!busy) {
     if (!stale || !wanted) return;

@@ -19,9 +19,11 @@ The screen and three buttons replace the Pi version's panel, wiring and case.
   2026, see "Stereo" below.
 - SD card on the display's SPI bus, chip select GPIO4.
 
-### Fire pin clashes, not yet tested
+### Fire pin clashes
 
-Both are in the Fire's bottom (M5GO base), not the core itself:
+Both are in the Fire's bottom (M5GO base), not the core itself. Since 19 Nov
+2026 the Fire's core is used on the Basic's bottom, which has neither (see
+"LED bars lit" below):
 
 - GPIO34 is also the built-in analogue microphone's output, on the same pin the
   codec sends recorded audio in on. If takes come out corrupted on the Fire,
@@ -578,6 +580,128 @@ for one that was; only the group's question still says WAITING. Do not
 put the warning back without asking. The uploaded group's question lost
 its "2 NOT YET UPLOADED: KEPT." line too, a little later (Jens): every
 delete question is now only what is to go and "DELETE FROM CARD?".
+
+The Fire arrived (19 Nov 2026) and the `fire` build runs on it, flashed
+over USB (its port is `/dev/cu.usbserial-5B1E0203021`; the Basic's is
+`...5B212226541`; with both plugged in, give `--upload-port`). From its
+start-up log, nothing else tried yet: PSRAM is found (2048 KB buffer, 3.5 s
+held back, so takes start the Fire's way, after 0.5 s of sound); the Module
+Audio is found and set up; the idle input peaks at 11 to 14, the same as
+on the Basic, so the built-in microphone on GPIO34 does not obviously
+disturb the codec's data at rest (a take still has to be recorded and
+listened to); the power chip answers with the same setting, 0x3D. No card
+was in it, and the battery read 0 % while charging (new and empty, or
+misread: see whether it climbs). Its memory is its own: no Wi-Fi network,
+no Dropbox link, sketch counter at 1, default colour and settings. Still
+to do on it, in order: card in, Wi-Fi and Dropbox set up on SETUP, a take
+recorded and listened to, the upload alone and during a take, whether the
+LED bars flicker (GPIO15 carries the monitoring sound, always on now), and
+the power button.
+
+LED bars lit (19 Nov 2026, Jens, first thing he saw on the Fire): "the
+lights at the base are on". Almost certainly the GPIO15 clash listed under
+Hardware: monitoring sends every block to the codec over that pin, and the
+bars read it as colour data. Not confirmed by experiment. The bars keep the
+last thing they were told, so stopping the sound alone would not darken
+them: they must also be sent a proper "all off" once, on that pin, before
+the audio driver takes it. No fix chosen yet. Ways out: monitor through the
+codec's analogue path so nothing goes over GPIO15 (did not work on 17 Nov,
+cause unknown; it can be measured without ears, because the codec's input 2
+is wired to its headphone output); or the Basic's bottom on the Fire (no
+bars, no microphone, but 110 mAh instead of 500).
+
+Jens chose the bottom swap (19 Nov 2026): the Fire's core now sits on the
+Basic's plain bottom, with a battery module in the stack ("looks good
+now": no lights). So neither clash under "Fire pin clashes" applies to the
+device as it is used; they come back if the Fire's own bottom goes back
+on, and the firmware does nothing about them. Start-up log after the swap:
+battery 100 % (the 0 % before was the Fire bottom's battery), PSRAM as
+before, idle input peak 7, still no card in it.
+
+A card put in without a restart (19 Nov 2026, Jens asked "we have to
+restart when inserting a card?"; before, the card was tried only at
+switch-on and on arming). While the lamp says NO CARD, and only then, the
+firmware looks at the slot once a second (`watchCard` in main.cpp, rules
+in `lib/recorder/card_watch.h`, 6 tests) and mounts a card that appears;
+if armed it starts listening. Jens did not want the card polled all the
+time, so with a working card in nothing is looked at: a card taken out is
+still found only when the next take cannot be written. A first version
+that read the card every second while listening was cut back for that
+reason; do not bring it back without asking. The look at an empty slot is
+a "go idle" command sent by hand (`cardAnswers`, a millisecond or two),
+because the card library's own attempt takes 0.6 s to fail and freezes
+the screen and buttons for that long; it is only ever sent to a slot the
+library has nothing mounted in. A card that fails but is still there
+stays mounted (FILES must still be able to delete from a full card); one
+that has gone is unmounted first. The slot has no card-present signal of
+its own, as far as known. Also: with no card (or after a card error) a
+press of the middle button on TAPE now tries the card at once; before, the
+first press disarmed without showing anything. Built for both cores,
+flashed to the Fire.
+
+First try with a real card, on the Fire (19 Nov 2026): the look saw the
+card the moment Jens pushed it in, but it was never mounted, for two
+reasons the log gave. The try at the moment of insertion failed to start
+the card (commands 0x37 and 0x29 unanswered: contacts still settling), so
+a card now gets three tries, a look apart (`CardWatch::kTries`). And the
+card itself has "no valid FAT volume" (the same at switch-on with it in):
+it needs formatting as FAT32 with a Master Boot Record. So a card going
+in and being MOUNTED has still not been seen. The lamp says NO CARD for
+such a card too, which is what made Jens think nothing was happening.
+
+A card that cannot be read raises a question (19 Nov 2026, Jens: "maybe
+it should just pop up a dialog when an unreadable card is inserted", after
+turning down "BAD CARD" on the lamp and seeing mock-ups of UNREADABLE on
+the lamp, a FORMAT? label on the middle button, and a blank cassette with
+a question mark; the dashed "empty deck" for no card was in those mock-ups
+too and was not taken up). When a card in the slot has failed its three
+tries, the question comes up by itself over whatever screen is showing:
+"CARD / CANNOT BE READ / ERASE AND FORMAT?", NO on the left, YES on the
+right, the middle button puts it away, laid out like the delete questions
+(`drawCardQuestion` in ui.cpp; `ui::Recorder` has `cardUnreadable`,
+`cardAsked`, which goes up each time the screen should ask, and
+`formatting`). Presses are ignored for its first second: it may come up
+just as a button is being pressed for something else, and a yes erases
+the card. After NO the lamp on TAPE says UNREADABLE (NO CARD is for an
+empty slot only), and a press of the middle button there tries the card
+once more and asks again. Taking the card out puts the question away.
+YES is `ui::kFormatCard`: the screen says "MAY TAKE A MINUTE /
+FORMATTING..." and stands still (card and display share their wires)
+while `formatCard` in main.cpp mounts the card with the library's
+format-if-empty option, which formats only a card with no file system it
+knows and leaves a readable one untouched; then "Card formatted" as a
+notice, or "Could not format" as a problem. In the simulator: `q` in a
+scene's presses puts such a card in (scenes `card-*`), and C in the window
+goes through card, no card, unreadable card.
+
+Tried by Jens on the Fire (19 Nov 2026) with the card that had no FAT
+volume: the question came up (also at switch-on with the card in, about 3
+s after the start), YES formatted it in 7.9 s and it was mounted; after a
+restart it mounted normally. So the words while formatting are now "ONE
+MOMENT", not "MAY TAKE A MINUTE". The card's size is not known here; a
+much larger one will take longer in proportion. Not yet seen: NO and the
+UNREADABLE lamp, the question over other screens, a failed format. Note
+for testing: opening the serial port from the Mac restarts the device.
+
+The pictures page has a group for the card question (19 Nov 2026, Jens
+asked): `sim/shots/index.html` is put together from the scenes' names, by
+the word before the first hyphen, and `card-*` had no group, so those five
+pictures were taken but left off the page. `GROUPS` in
+`sim/after_build.py` now has it, and the build stops with a message if a
+scene's name fits no group. A scene with a new first word needs a group
+there.
+
+No dim second lines on the questions (19 Nov 2026, Jens): a question is
+a heading in large capitals and one line in the accent colour, nothing in
+grey between them. One recording: "SKETCH 010 / DELETE FROM CARD?" (its
+length is gone from the question; the list has it). The card: "CARD
+UNREADABLE / ERASE AND FORMAT?", and while formatting "CARD /
+FORMATTING..." ("ONE MOMENT" is gone with the rest). This replaces the
+wording given for both in the sections above. Spacing (Jens, same day):
+the heading starts on the same row as the group questions' big number
+(43) and the accent line comes the same 23 empty rows under it, so at 87
+where the group questions have it at 112 (`kQuestionTop`,
+`kQuestionAsks` in ui.cpp). Flashed to the Fire.
 
 Next, in order: more comments from Jens on the screens, if any. On the Fire, repeat the upload test alone
 and during a take. Since the audio driver's buffers were shrunk, a take on

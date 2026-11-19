@@ -5,6 +5,7 @@
 #include <vector>
 
 #include "byte_ring.h"
+#include "card_watch.h"
 #include "file_rows.h"
 #include "held_blocks.h"
 #include "loud_steps.h"
@@ -588,6 +589,78 @@ void test_name_for_showing_has_no_ending() {
   TEST_ASSERT_EQUAL_STRING("averyveryve", shown);  // cut to what fits
 }
 
+// ---- Noticing the card going out and in ----
+
+void test_card_an_empty_slot_is_left_alone() {
+  CardWatch watch;
+  for (int i = 0; i < 5; ++i) TEST_ASSERT_EQUAL_INT(CardWatch::kNothing, watch.look(false, false));
+}
+
+void test_card_put_in_is_mounted() {
+  CardWatch watch;
+  watch.look(false, false);
+  TEST_ASSERT_EQUAL_INT(CardWatch::kMount, watch.look(false, true));
+  // It mounted: from now on it only has to stay.
+  TEST_ASSERT_EQUAL_INT(CardWatch::kNothing, watch.look(true, true));
+  TEST_ASSERT_EQUAL_INT(CardWatch::kNothing, watch.look(true, true));
+}
+
+void test_card_already_in_at_the_first_look_is_mounted_too() {
+  CardWatch watch;
+  TEST_ASSERT_EQUAL_INT(CardWatch::kMount, watch.look(false, true));
+}
+
+void test_card_that_does_not_mount_at_once_gets_another_try() {
+  CardWatch watch;
+  // Just pushed in, its contacts still settling: the first try fails.
+  TEST_ASSERT_EQUAL_INT(CardWatch::kMount, watch.look(false, true));
+  TEST_ASSERT_EQUAL_INT(CardWatch::kMount, watch.look(false, true));
+  // The second got it.
+  TEST_ASSERT_EQUAL_INT(CardWatch::kNothing, watch.look(true, true));
+}
+
+void test_card_is_given_up_on_only_at_its_last_try() {
+  CardWatch watch;
+  TEST_ASSERT_FALSE(watch.givenUp());
+  for (int i = 0; i < CardWatch::kTries; ++i) {
+    TEST_ASSERT_FALSE(watch.givenUp());
+    watch.look(false, true);
+  }
+  TEST_ASSERT_TRUE(watch.givenUp());
+  // Taken out: the next card starts afresh.
+  watch.look(false, false);
+  TEST_ASSERT_FALSE(watch.givenUp());
+}
+
+void test_card_that_will_not_mount_is_left_alone_after_a_few_tries() {
+  CardWatch watch;
+  for (int i = 0; i < CardWatch::kTries; ++i) TEST_ASSERT_EQUAL_INT(CardWatch::kMount, watch.look(false, true));
+  // Still there, still not mounted: not again at every look, for ever.
+  for (int i = 0; i < 5; ++i) TEST_ASSERT_EQUAL_INT(CardWatch::kNothing, watch.look(false, true));
+  // Taken out and put back: tried afresh.
+  TEST_ASSERT_EQUAL_INT(CardWatch::kNothing, watch.look(false, false));
+  for (int i = 0; i < CardWatch::kTries; ++i) TEST_ASSERT_EQUAL_INT(CardWatch::kMount, watch.look(false, true));
+  TEST_ASSERT_EQUAL_INT(CardWatch::kNothing, watch.look(false, true));
+}
+
+void test_card_taken_out_is_let_go_of() {
+  CardWatch watch;
+  watch.look(false, true);
+  TEST_ASSERT_EQUAL_INT(CardWatch::kLetGo, watch.look(true, false));
+  TEST_ASSERT_EQUAL_INT(CardWatch::kNothing, watch.look(false, false));
+  TEST_ASSERT_EQUAL_INT(CardWatch::kMount, watch.look(false, true));
+}
+
+void test_card_changed_between_two_looks_is_mounted_again() {
+  CardWatch watch;
+  watch.look(false, true);
+  watch.look(true, true);
+  // Out and another one in before the next look: the mounted one no longer
+  // answers, and at the look after that the new one does.
+  TEST_ASSERT_EQUAL_INT(CardWatch::kLetGo, watch.look(true, false));
+  TEST_ASSERT_EQUAL_INT(CardWatch::kMount, watch.look(false, true));
+}
+
 // ---- The threshold steps ----
 
 void test_threshold_steps_up_and_down_through_the_choices() {
@@ -668,6 +741,14 @@ int main() {
   RUN_TEST(test_name_from_before_the_renaming_still_counts);
   RUN_TEST(test_name_of_anything_else_is_not_a_recording);
   RUN_TEST(test_name_for_showing_has_no_ending);
+  RUN_TEST(test_card_an_empty_slot_is_left_alone);
+  RUN_TEST(test_card_put_in_is_mounted);
+  RUN_TEST(test_card_already_in_at_the_first_look_is_mounted_too);
+  RUN_TEST(test_card_that_does_not_mount_at_once_gets_another_try);
+  RUN_TEST(test_card_is_given_up_on_only_at_its_last_try);
+  RUN_TEST(test_card_that_will_not_mount_is_left_alone_after_a_few_tries);
+  RUN_TEST(test_card_taken_out_is_let_go_of);
+  RUN_TEST(test_card_changed_between_two_looks_is_mounted_again);
   RUN_TEST(test_threshold_steps_up_and_down_through_the_choices);
   RUN_TEST(test_threshold_stops_at_the_ends);
   RUN_TEST(test_threshold_remembered_value_becomes_one_of_the_choices);
