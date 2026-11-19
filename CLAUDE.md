@@ -748,6 +748,19 @@ stays at 460800: it was not on USB to try. To try a speed without
 touching platformio.ini, call esptool.py itself with `--baud`; the
 `PLATFORMIO_UPLOAD_SPEED` variable does not override the file.
 
+Headphone volume 100 (19 Nov 2026, Jens: "the output from the Fire seems
+quiet", then "let's set it to 100 for now"): `setSpeakerVolume(100)` in
+main.cpp, 82 before, as in m5drums. The library turns that into the
+codec's output steps, 0x21 now and 0x1B before; by the ES8388 datasheet
+as remembered, not re-checked, that is 9 dB louder and the most there is.
+Whether the Fire really was quieter than the Basic is not known: the
+firmware is the same on both, and nothing was measured. If it comes up
+again: the codec's input 2 is wired to its headphone output, so the
+output can be measured with a test build. Flashed to the Fire. The same
+day Jens heard noise with the device on USB; cause not looked into (see
+the ground loop remark under "Stereo"; the louder output also lifts
+whatever noise there is by the same 9 dB).
+
 Next, in order: more comments from Jens on the screens, if any. On the Fire, repeat the upload test alone
 and during a take. Since the audio driver's buffers were shrunk, a take on
 the Basic recorded with no dropped frames and a longest capture gap of 5 ms;

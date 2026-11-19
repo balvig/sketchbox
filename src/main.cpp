@@ -897,10 +897,12 @@ void setup() {
   module.setBitsSample(ES_MODULE_ADC_DAC, BIT_LENGTH_16BITS);
   module.setSampleRate(SAMPLE_RATE_44K);
 
-  // Output, for monitoring. As in m5drums.
+  // Output, for monitoring. As in m5drums, but for the volume: 82 there and
+  // here until 19 Nov 2026, when Jens found the headphones quiet. 100 is the
+  // codec's loudest output setting (0x21 of 0x21 in its registers 46 and 47).
   module.setHPMode(AUDIO_HPMODE_NATIONAL);
   module.setSpeakerOutput(DAC_OUTPUT_OUT1);
-  module.setSpeakerVolume(82);
+  module.setSpeakerVolume(100);
   if (!shrinkAudioDriver()) halt("Audio driver setup failed");
 #ifdef PROBE_INPUTS
   probeInputs();
