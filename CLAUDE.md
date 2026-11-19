@@ -739,6 +739,15 @@ UPLOADED / SKETCHES". In the code and in older sections here the group is
 still "waiting". Scenes `files-sending*`. Seen in the simulator only;
 flashed to the Fire, which has no Wi-Fi or Dropbox set up yet.
 
+Flashing the Fire is faster (19 Nov 2026, Jens asked): `upload_speed =
+1500000` in `[env:fire]`. Measured: the firmware goes over in 10.8 s, five
+times out of five, where 460800 took 20.8 s; an upload with nothing to
+compile takes 19 s in all through PlatformIO, 25 s before. 921600 fails on the Fire as
+on the Basic; 2000000 worked the once it was tried (9.2 s). The Basic
+stays at 460800: it was not on USB to try. To try a speed without
+touching platformio.ini, call esptool.py itself with `--baud`; the
+`PLATFORMIO_UPLOAD_SPEED` variable does not override the file.
+
 Next, in order: more comments from Jens on the screens, if any. On the Fire, repeat the upload test alone
 and during a take. Since the audio driver's buffers were shrunk, a take on
 the Basic recorded with no dropped frames and a longest capture gap of 5 ms;
