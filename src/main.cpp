@@ -679,114 +679,6 @@ bool shrinkAudioDriver() {
          i2s_set_pin(I2S_NUM_1, &pins) == ESP_OK;
 }
 
-#ifdef PROBE_INPUTS
-// Diagnostic, built only with -DPROBE_INPUTS: is the LINE/MIC jack stereo?
-// (It reads 16-bit samples, so this build records 16 bits; and its test
-// tones were made to fit at 44.1 kHz: set config::kSampleRate to that.)
-// With a test signal playing into it (440 Hz on the left, 880 Hz on the
-// right), tries each way of connecting the codec's inputs and logs how much
-// of each tone turns up on each recorded channel.
-float toneLevel(const int16_t* samples, size_t frames, int channel, float hz) {
-  // Goertzel: the strength of one frequency.
-  float k = 2.0f * cosf(2.0f * PI * hz / kSampleRate), a = 0, b = 0;
-  for (size_t i = 0; i < frames; ++i) {
-    float now = samples[2 * i + channel] + k * a - b;
-    b = a;
-    a = now;
-  }
-  float power = a * a + b * b - k * a * b;
-  float peak = 2.0f * sqrtf(power > 0 ? power : 0) / frames;
-  return peak > 1 ? 20.0f * log10f(peak / 32768.0f) : -99.0f;
-}
-
-void probeInputs() {
-  static int16_t audio[4096 * 2];  // 93 ms of stereo
-  struct Choice { const char* name; uint8_t select; };
-  const Choice choices[] = {{"L1 R1", 0x00}, {"L2 R2", 0x50}, {"L1 R2", 0x10}, {"L2 R1", 0x40}};
-  for (int round = 0; round < 2; ++round) {
-    for (const Choice& choice : choices) {
-      M5.In_I2C.writeRegister8(kCodecAddress, ES8388_ADCCONTROL2, choice.select, kI2cHz);
-      M5.In_I2C.writeRegister8(kCodecAddress, ES8388_ADCCONTROL3, 0x00, kI2cHz);
-      delay(300);
-      size_t got = 0;
-      for (int i = 0; i < 12; ++i) i2s_read(I2S_NUM_1, audio, sizeof(audio), &got, 500);  // settle, then keep the last
-      size_t frames = got / 4;
-      for (int channel = 0; channel < 2; ++channel) {
-        double sum = 0, squares = 0;
-        int top = 0;
-        for (size_t i = 0; i < frames; ++i) sum += audio[2 * i + channel];
-        double mean = sum / frames;
-        for (size_t i = 0; i < frames; ++i) {
-          double v = audio[2 * i + channel] - mean;
-          squares += v * v;
-          if (fabs(v) > top) top = (int)fabs(v);
-        }
-        Serial.printf("PROBE %s: %s channel overall rms %.0f dB, peak %.0f dB, offset %d\n", choice.name,
-                      channel ? "right" : "left", 10 * log10(squares / frames / (32768.0 * 32768.0) + 1e-12),
-                      20 * log10(top / 32768.0 + 1e-6), (int)mean);
-      }
-      // Test tones that fit the 4096-frame window exactly: three on the
-      // source's left (108, 1001, 5006 Hz) and two on its right (301, 3004 Hz).
-      const float bin = kSampleRate / 4096.0f;
-      const int tones[] = {10, 93, 465, 28, 279};
-      for (int channel = 0; channel < 2; ++channel) {
-        Serial.printf("PROBE %s: buffer channel %d:", choice.name, channel);
-        for (int tone : tones) {
-          Serial.printf("  %.0f Hz %.0f dB", tone * bin, toneLevel(audio, frames, channel, tone * bin));
-        }
-        Serial.println();
-      }
-    }
-  }
-  M5.In_I2C.writeRegister8(kCodecAddress, ES8388_ADCCONTROL2, 0x00, kI2cHz);
-}
-#endif
-
-#ifdef LEVELS
-// Does what is played come out as it should? The codec's input 2 is wired to
-// its own headphone output, so it can be measured without ears: silence,
-// then a 1 kHz tone at 1 % of full scale on both channels, on the first of
-// each pair only, and on the second only. Printed: the loudest sample that
-// came back at each place in the pair. Only the right channel's loop
-// carries anything (20 Nov 2026): a tone played second comes back first, at
-// about 19, the same at 16 and at 24 bits. Played at a low volume, which
-// this build then keeps, in case it comes out wrong.
-void checkOutput() {
-  module.setSpeakerVolume(40);
-  module.setMicInputLine(ADC_INPUT_LINPUT2_RINPUT2);
-  delay(300);
-  const bool wide = bits == 24;
-  const char* names[] = {"silence", "tone on both", "tone on the first", "tone on the second"};
-  float angle = 0;
-  for (int pass = 0; pass < 4; ++pass) {
-    int back[2] = {0, 0};
-    for (uint32_t n = 0; n < kSampleRate / 2 / kBlockFrames; ++n) {
-      for (size_t i = 0; i < kBlockFrames; ++i) {
-        int tone = (int)(328 * sinf(angle));
-        angle += 2 * PI * 1000 / kSampleRate;
-        if (angle > 2 * PI) angle -= 2 * PI;
-        for (int place = 0; place < 2; ++place) {
-          int value = pass == 1 || pass == 2 + place ? tone : 0;
-          if (wide) {
-            ((int32_t*)playBlock)[2 * i + place] = value * 65536;
-          } else {
-            ((int16_t*)playBlock)[2 * i + place] = value;
-          }
-        }
-      }
-      module.play(playBlock, blockBytes);
-      if (!module.record(readBlock, blockBytes) || n < 20) continue;
-      for (size_t i = 0; i < kBlockFrames * 2; ++i) {
-        int level = abs(wide ? ((int32_t*)readBlock)[i] >> 16 : ((int16_t*)readBlock)[i]);
-        if (level > back[i & 1]) back[i & 1] = level;
-      }
-    }
-    Serial.printf("output, %s: came back first %d, second %d\n", names[pass], back[0], back[1]);
-  }
-  module.setMicInputLine(ADC_INPUT_LINPUT1_RINPUT1);
-}
-#endif
-
 // The module's three lights are a lamp: green while a sound would start a
 // take, red while recording, dark otherwise (config.h has the colours and
 // the brightness). It changes over a third of a second and never blinks:
@@ -824,7 +716,7 @@ void applyGain() {
 // same on the right only), p, q and r play them, x stops and removes them,
 // and i and I switch the codec to its input 2, which hears its own headphone
 // output (the right side only), and back. Use with -DLEVELS, which prints
-// what comes in and keeps the volume low.
+// what comes in, and turn VOLUME down on SETUP first: the tones are loud.
 void writeTestRecording(int number, uint32_t rate, int channels, int bits, bool left, bool right) {
   char path[32];
   snprintf(path, sizeof(path), "/sent/sketch%03d.wav", number);
@@ -999,16 +891,11 @@ void startPlaying(ui::Chosen chosen) {
   int current = phase.load();
   if (!playOut || !cardReady || current == kRecording || current == kFinishing || clearing) return;
   // In the folder the list had it in, or the other one (an upload may have
-  // moved it since); under its name of today, or the one from before the
-  // renaming.
+  // moved it since).
   char name[16], path[32];
-  for (int attempt = 0; attempt < 4 && !playFile; ++attempt) {
-    bool uploaded = chosen.uploaded != (attempt >= 2);
-    if (attempt & 1) {
-      take_name::makeOld(name, sizeof(name), chosen.number);
-    } else {
-      take_name::make(name, sizeof(name), chosen.number);
-    }
+  take_name::make(name, sizeof(name), chosen.number);
+  for (int attempt = 0; attempt < 2 && !playFile; ++attempt) {
+    bool uploaded = chosen.uploaded != (attempt == 1);
     snprintf(path, sizeof(path), uploaded ? "/sent/%s" : "/%s", name);
     if (SD.exists(path)) playFile = SD.open(path, "r");
   }
@@ -1041,15 +928,9 @@ void startPlaying(ui::Chosen chosen) {
 void deleteOne(ui::Chosen chosen) {
   char name[16], path[32], shown[16] = "";
   bool done = false, inUse = false;
-  // Under its name of today, or the one from before the renaming.
-  for (int old = 0; old < 2 && !done && !inUse; ++old) {
-    if (old) {
-      take_name::makeOld(name, sizeof(name), chosen.number);
-    } else {
-      take_name::make(name, sizeof(name), chosen.number);
-    }
-    snprintf(path, sizeof(path), chosen.uploaded ? "/sent/%s" : "/%s", name);
-    if (!SD.exists(path)) continue;
+  take_name::make(name, sizeof(name), chosen.number);
+  snprintf(path, sizeof(path), chosen.uploaded ? "/sent/%s" : "/%s", name);
+  if (SD.exists(path)) {
     take_name::stem(shown, sizeof(shown), name);
     // Not the file a take is going into, nor one on its way to Dropbox.
     if (!chosen.uploaded) {
@@ -1168,21 +1049,6 @@ void halt(const char* message) {
 
 }  // namespace
 
-#ifdef RESTART_TEST
-// For finding out why the processor sometimes does not start when the power
-// chip brings the 5 V back after USB is taken away (20 Nov 2026): a line a
-// second says the firmware is alive, for how long, why it last started and
-// how far it has got. Read it after plugging back in, with the port opened
-// so that nothing is restarted.
-const char* volatile stage = "setup";
-void sayAlive(void*) {
-  for (;;) {
-    Serial.printf("alive: up %lu ms, reset reason %d, in %s\n", (unsigned long)millis(), (int)esp_reset_reason(), stage);
-    vTaskDelay(pdMS_TO_TICKS(1000));
-  }
-}
-#endif
-
 void setup() {
   auto cfg = M5.config();
   cfg.serial_baudrate = 115200;
@@ -1191,9 +1057,6 @@ void setup() {
   cfg.internal_spk = false;
   cfg.internal_mic = false;
   M5.begin(cfg);
-#ifdef RESTART_TEST
-  xTaskCreatePinnedToCore(sayAlive, "alive", 3072, nullptr, 1, nullptr, 0);
-#endif
 
   // The built-in speaker's amplifier is always on, and its input (GPIO25) is
   // otherwise left floating: it then picks up the display's signals and
@@ -1231,9 +1094,6 @@ void setup() {
     if (config::kStereo) channels = 2;
     bits = config::kBitsPerSample;
   }
-#ifdef PROBE_INPUTS
-  bits = 16;
-#endif
   frameBytes = bits / 8 * channels;
   keptBytes = kBlockFrames * frameBytes;
   blockBytes = kBlockFrames * (bits == 24 ? 8 : 4);
@@ -1324,12 +1184,6 @@ void setup() {
   module.setRGBBrightness(constrain(config::kLampBrightness, 0, 100));
   module.setAllRGBLED(0x000000);  // dark until showLamp says otherwise
   if (!shrinkAudioDriver()) halt("Audio driver setup failed");
-#ifdef LEVELS
-  checkOutput();
-#endif
-#ifdef PROBE_INPUTS
-  probeInputs();
-#endif
   if (mountCard()) loadNextIndex();
   Serial.printf("power: battery %d%%, charging %d, power chip setting 0x%02X\n",
                 (int)M5.Power.getBatteryLevel(), (int)M5.Power.isCharging(),
@@ -1372,44 +1226,6 @@ void setup() {
     snprintf(when, sizeof(when), "at +%d dB", gainStep * 6);
     settle(when);
   }
-#ifdef LEVELS
-  // Does the lamp put noise on the input? Each case for 3 s: the quietest
-  // and loudest second of each channel. Steady, then changing between ready
-  // and recording once a second: gently, as showLamp does, and all at once.
-  // (All three lights flashing full white 25 times a second raised the
-  // input's rest level from 10 to about 19, 20 Nov 2026.)
-  struct LampCase { const char* name; uint32_t one, other; bool gently; };
-  const LampCase cases[] = {{"dark", 0, 0, false},
-                            {"ready, steady", config::kLampReady, config::kLampReady, false},
-                            {"ready to recording and back, gently", config::kLampReady, config::kLampRecording, true},
-                            {"ready to recording and back, at once", config::kLampReady, config::kLampRecording, false},
-                            {"dark to ready and back, gently", 0, config::kLampReady, true},
-                            {"dark again", 0, 0, false}};
-  for (const LampCase& c : cases) {
-    LampFade fade;
-    fade.aim(c.one);
-    while (fade.step(255)) {}
-    module.setAllRGBLED(fade.colour());
-    delay(500);
-    peakRight.store(0);
-    peakLeftRaw.store(0);
-    int leftLow = 99999, leftHigh = 0, rightLow = 99999, rightHigh = 0;
-    for (int second = 0; second < 3; ++second) {
-      fade.aim(second & 1 ? c.one : c.other);
-      for (int step = 0; step < 25; ++step) {
-        delay(40);
-        if (fade.step(c.gently ? 32 : 255)) module.setAllRGBLED(fade.colour());
-      }
-      int right = peakRight.exchange(0), left = peakLeftRaw.exchange(0);
-      leftLow = min(leftLow, left);
-      leftHigh = max(leftHigh, left);
-      rightLow = min(rightLow, right);
-      rightHigh = max(rightHigh, right);
-    }
-    Serial.printf("lamp %s: left %d to %d, right %d to %d\n", c.name, leftLow, leftHigh, rightLow, rightHigh);
-  }
-  module.setAllRGBLED(0x000000);
-#endif
   if (armed) startListening();
 }
 
@@ -1419,9 +1235,6 @@ void loop() {
 
   M5.update();
   act(ui::buttons());
-#ifdef RESTART_TEST
-  stage = "loop";
-#endif
 #ifdef SCREENSHOT
   act(serialCommand());
 #endif

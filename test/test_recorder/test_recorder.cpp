@@ -746,19 +746,11 @@ void test_name_of_a_new_recording() {
   TEST_ASSERT_EQUAL_STRING("sketch012.wav", name);
   take_name::make(name, sizeof(name), 1234);
   TEST_ASSERT_EQUAL_STRING("sketch1234.wav", name);
-  // And the name such a file had before the renaming, both ways round.
-  take_name::makeOld(name, sizeof(name), 12);
-  TEST_ASSERT_EQUAL_STRING("take012.wav", name);
-  TEST_ASSERT_EQUAL_INT(12, take_name::number(name));
 }
 
 void test_name_gives_back_its_number() {
   TEST_ASSERT_EQUAL_INT(12, take_name::number("sketch012.wav"));
   TEST_ASSERT_EQUAL_INT(1234, take_name::number("sketch1234.wav"));
-}
-
-void test_name_from_before_the_renaming_still_counts() {
-  TEST_ASSERT_EQUAL_INT(7, take_name::number("take007.wav"));
 }
 
 void test_name_of_anything_else_is_not_a_recording() {
@@ -768,6 +760,7 @@ void test_name_of_anything_else_is_not_a_recording() {
   TEST_ASSERT_EQUAL_INT(0, take_name::number("sketch012.wav.part"));
   TEST_ASSERT_EQUAL_INT(0, take_name::number("sketchbook.wav"));
   TEST_ASSERT_EQUAL_INT(0, take_name::number("mysketch012.wav"));
+  TEST_ASSERT_EQUAL_INT(0, take_name::number("take007.wav"));  // the name before 18 Nov 2026
   TEST_ASSERT_EQUAL_INT(0, take_name::number(""));
 }
 
@@ -955,7 +948,6 @@ int main() {
   RUN_TEST(test_rows_a_short_list_never_scrolls);
   RUN_TEST(test_name_of_a_new_recording);
   RUN_TEST(test_name_gives_back_its_number);
-  RUN_TEST(test_name_from_before_the_renaming_still_counts);
   RUN_TEST(test_name_of_anything_else_is_not_a_recording);
   RUN_TEST(test_name_for_showing_has_no_ending);
   RUN_TEST(test_card_an_empty_slot_is_left_alone);

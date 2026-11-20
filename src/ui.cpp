@@ -1153,15 +1153,13 @@ Chosen chosen() { return {one.number, one.sent != 0}; }
 
 void begin() {
   memory.begin("sketchbox");
-  // An unknown or missing name gives the first colour. The key "colour" held
-  // a place in the list before 18 Nov 2026 and is no longer read.
+  // An unknown or missing name gives the first colour.
   // (Asked for only if it is there: reading a missing name logs an error.)
   String name = memory.isKey("accent") ? memory.getString("accent", "") : String();
   accentIndex = 0;
   for (int i = 0; i < kAccentCount; ++i) {
     if (name == kAccentNames[i]) accentIndex = i;
   }
-  if (memory.isKey("colour")) memory.remove("colour");
   accent = kAccents[accentIndex];
   lcd.fillScreen(kBlack);
   lcd.setTextWrap(false);

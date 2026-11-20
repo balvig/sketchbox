@@ -14,6 +14,3 @@
 
 # Recordings copied off the SD card
 *.wav
-
-# Wi-Fi password and Dropbox token
-include/secrets.h

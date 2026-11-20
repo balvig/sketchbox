@@ -1161,6 +1161,28 @@ still does nothing. Not changed: the question about a card that cannot
 be read, which comes up over any screen and is not a level you go into.
 Seen in the simulator; flashed to the Fire.
 
+Cleared out (20 Nov 2026, Jens asked "any other cruft we've accumulated?"
+and said to delete what could go, "including takeNNN.wav"). Gone from
+the code, so the sections above that describe them are history:
+- The -DPROBE_INPUTS build and `probeInputs()` (the 17 Nov stereo probe).
+- From the -DLEVELS build: the output check at start-up (`checkOutput`)
+  and the lamp and lights tests. What is left of -DLEVELS is each
+  channel's peak once a second. It no longer starts at a low volume: turn
+  VOLUME down on SETUP before playing test tones.
+- Files named takeNNN.wav: not listed, uploaded, repaired, played or
+  deleted any more; one left on a card just stays there. Only
+  sketchNNN.wav is a recording (`take_name.h`). Not checked: whether the
+  Basic's card still holds any.
+- The start-up line that removed the NVS key `colour`, and the
+  `include/secrets.h` line in `.gitignore`.
+Kept on purpose: the -DSCREENSHOT build, with its playback test letters
+until someone has listened to a sketch played back (then g, p, q, r, x,
+i, I can go too). Offered and not done: rewriting this file as "how it is
+now" with the history moved to a file that is not read every session;
+and dropping the Basic-only code if the Basic is retired. 85 tests.
+`src/main.cpp` went from 1516 to 1350 lines. Flashed to the Fire; the
+Basic has none of 20 Nov's changes.
+
 Next, in order: more comments from Jens on the screens, if any. On the Fire, repeat the upload test alone
 and during a take. Since the audio driver's buffers were shrunk, a take on
 the Basic recorded with no dropped frames and a longest capture gap of 5 ms;
@@ -1302,14 +1324,18 @@ Then Jens tried it more times: "it works all the time now...not sure what
 happened will keep an eye out". So the cause is NOT found and the fault
 may come back. Left like this: the normal build sets bit 2 again (Jens
 wants the restart, not the switching off; the "worked round" paragraph
-above is undone, and the start-up log should read 0x3D), and the
--DRESTART_TEST flag now only adds the once-a-second line. The Fire has the
-build with that line on it. If he sees the dark screen with the green
-light again: he plugs in WITHOUT pressing the red button, and the port is
-read as described above (the alive line, or the ROM's sync) before
-anything is flashed or the port is opened any other way. A flash of the
-normal build takes the alive line away, so while this is open flash the
-Fire with -DRESTART_TEST. Not known whether the Basic does any of this.
+above is undone, and the start-up log should read 0x3D). The alive line
+and its -DRESTART_TEST flag are taken out again (Jens: "isn't it cruft?");
+the paragraph above describes a build that no longer exists. If he sees
+the dark screen with the green light again, he plugs in WITHOUT pressing
+the red button, and before anything is flashed or the port is opened any
+other way: the ROM's sync, as described above, says whether the processor
+is waiting for a download; and the lamp says whether the firmware is
+running behind a dead screen (three lights green, red when there is
+sound, dark after a press of the middle button). Only "stuck in setup"
+against "frozen" cannot be told apart that way; for that, a task started
+straight after M5.begin that prints the uptime once a second did the job.
+Not known whether the Basic does any of this.
 
 Headphone volume (20 Nov 2026, Jens: "I think we need a volume control
 for playback as well", then "mainly for when playing what's being
