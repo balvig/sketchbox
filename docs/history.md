@@ -1419,3 +1419,12 @@ was shown the pictures (`files-problem`, `setup-problem`) and has not yet
 said. Other kinds of notice (saved, uploaded) stay on TAPE only. An upload
 that fails says so every 30 s, so offline with recordings waiting the red
 line comes and goes on these screens too.
+
+Chevrons for the jack pointers (20 Nov 2026, Jens: "would chevrons look
+better than arrows for the input/output pointers?", then "B is good").
+Shown four versions drawn onto the simulator's TAPE picture: A the filled
+arrowheads as they were, B a chevron one pixel thin, C a chevron two
+pixels thick, D the thick one with the cassette's outline cut either
+side. I recommended C, expecting B to be faint on the real panel (the
+mark is about half a millimetre wide); he chose B. Same place and size, 4
+wide and 7 high, on the cassette's top and bottom edges (`jackArrow`).

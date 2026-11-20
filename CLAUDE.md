@@ -255,8 +255,8 @@ TAPE
   Its label: SKETCH 012, "48/24", MONO or STEREO, and the gain when not 0.
 - On the right: the take's time, the meter with the threshold marked (two
   bars in stereo, left above right), a lamp, and a notice line.
-- White arrowheads on the cassette's outline at the left edge point in at
-  the top and out at the bottom, level with the two jacks.
+- Thin white chevrons on the cassette's outline at the left edge point in
+  at the top and out at the bottom, level with the two jacks.
 - The middle button arms and disarms. Its label is a tape deck's symbol:
   the stop square while armed, the record dot while disarmed.
 - Notices: an icon and a few words for saved, sending (with a bar),
@@ -388,7 +388,8 @@ On the Fire, the device as used:
   heading NOT UPLOADED (my word, where it said WAITING).
 - A problem showing in the top bar on SETUP and FILES: seen in the
   simulator only, never with a real failure.
-- Whether the jack arrows on TAPE line up with the real jacks.
+- Whether the jack chevrons on TAPE line up with the real jacks, and
+  whether they are too faint on the real panel (one pixel thin).
 - The lamp's brightness (25 of 100) is a guess nobody has commented on.
 
 On the Basic: nothing of 20 Nov has been flashed (48 kHz, the lamp, the

@@ -260,15 +260,18 @@ void drawTeeth(float angle, Colour colour) {
 // Which jack is which. Both are on the device's left edge, and by M5Stack's
 // size drawings the input is level with row 40 of the screen and the
 // headphones with row 196 (see CLAUDE.md): all but where the cassette's top
-// and bottom edges are (kShellTop, kShellBottom). So the arrowheads ride on
-// those edges, pointing in on the one and out on the other, and the outline
-// reads as the way the sound takes.
+// and bottom edges are (kShellTop, kShellBottom). So a chevron rides on each
+// of those edges, pointing in on the one and out on the other, and the
+// outline reads as the way the sound takes. (Chevrons, one pixel thin like
+// the cassette's own lines, where there were filled arrowheads: Jens, 20 Nov
+// 2026.)
 constexpr int kShellTop = 45, kShellBottom = 194;
 
 void jackArrow(int y, bool in) {
   for (int i = 0; i < 4; ++i) {
     int half = in ? 3 - i : i;
-    lcd.drawFastVLine(5 + i, y - half, 2 * half + 1, kInk);
+    lcd.drawPixel(5 + i, y - half, kInk);
+    lcd.drawPixel(5 + i, y + half, kInk);
   }
 }
 
