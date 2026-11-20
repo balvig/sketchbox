@@ -134,23 +134,23 @@ void test_ring_clear_empties_it() {
 void test_held_blocks_come_back_oldest_first() {
   std::vector<int16_t> storage(5 * kBlock);
   HeldBlocks held;
-  held.begin(storage.data(), 5, kBlock);
+  held.begin(storage.data(), 5, kBlock * sizeof(int16_t));
   int16_t block[kBlock];
   for (int n = 0; n < 3; ++n) {
     fill(block, n);
     held.add(block);
   }
   TEST_ASSERT_EQUAL_UINT32(3, held.count());
-  for (int i = 0; i < 3; ++i) TEST_ASSERT_TRUE(isBlock(held.block(3, i), i));
+  for (int i = 0; i < 3; ++i) TEST_ASSERT_TRUE(isBlock((const int16_t*)held.block(3, i), i));
   // Only the last two.
-  TEST_ASSERT_TRUE(isBlock(held.block(2, 0), 1));
-  TEST_ASSERT_TRUE(isBlock(held.block(2, 1), 2));
+  TEST_ASSERT_TRUE(isBlock((const int16_t*)held.block(2, 0), 1));
+  TEST_ASSERT_TRUE(isBlock((const int16_t*)held.block(2, 1), 2));
 }
 
 void test_held_blocks_keep_only_the_latest_when_full() {
   std::vector<int16_t> storage(5 * kBlock);
   HeldBlocks held;
-  held.begin(storage.data(), 5, kBlock);
+  held.begin(storage.data(), 5, kBlock * sizeof(int16_t));
   int16_t block[kBlock];
   // However many have gone by, the last five are there, in order.
   for (int n = 0; n < 23; ++n) {
@@ -159,7 +159,7 @@ void test_held_blocks_keep_only_the_latest_when_full() {
     size_t count = held.count();
     TEST_ASSERT_EQUAL_UINT32(n < 5 ? n + 1 : 5, count);
     for (size_t i = 0; i < count; ++i) {
-      TEST_ASSERT_TRUE(isBlock(held.block(count, i), n - (int)count + 1 + (int)i));
+      TEST_ASSERT_TRUE(isBlock((const int16_t*)held.block(count, i), n - (int)count + 1 + (int)i));
     }
   }
 }
@@ -167,7 +167,7 @@ void test_held_blocks_keep_only_the_latest_when_full() {
 void test_held_blocks_forget_starts_from_nothing() {
   std::vector<int16_t> storage(5 * kBlock);
   HeldBlocks held;
-  held.begin(storage.data(), 5, kBlock);
+  held.begin(storage.data(), 5, kBlock * sizeof(int16_t));
   int16_t block[kBlock];
   for (int n = 0; n < 7; ++n) {
     fill(block, n);
@@ -180,8 +180,8 @@ void test_held_blocks_forget_starts_from_nothing() {
   fill(block, 101);
   held.add(block);
   TEST_ASSERT_EQUAL_UINT32(2, held.count());
-  TEST_ASSERT_TRUE(isBlock(held.block(2, 0), 100));
-  TEST_ASSERT_TRUE(isBlock(held.block(2, 1), 101));
+  TEST_ASSERT_TRUE(isBlock((const int16_t*)held.block(2, 0), 100));
+  TEST_ASSERT_TRUE(isBlock((const int16_t*)held.block(2, 1), 101));
 }
 
 // ---- The start of a take, all parts together ----
@@ -195,7 +195,7 @@ std::vector<int> record(uint32_t confirmFrames, int loudFrom, int quietFrom, int
   size_t room = kLead + (confirmFrames ? (confirmFrames + kSilence) / kBlock + 2 : 1);
   std::vector<int16_t> heldStorage(room * kBlock);
   HeldBlocks held;
-  held.begin(heldStorage.data(), room, kBlock);
+  held.begin(heldStorage.data(), room, kBlock * sizeof(int16_t));
   static uint8_t ringStorage[1 << 21];
   ByteRing ring;
   ring.begin(ringStorage, sizeof(ringStorage));
@@ -332,6 +332,19 @@ void test_wav_header_says_how_long_a_second_is() {
   TEST_ASSERT_EQUAL_UINT32(88200, wav::bytesPerSecond(mono));
   TEST_ASSERT_EQUAL_UINT32(176400, wav::bytesPerSecond(stereo));
   TEST_ASSERT_EQUAL_UINT32(0, wav::bytesPerSecond(empty));  // left without its header
+}
+
+void test_wav_header_describes_24_bit_stereo_at_48000() {
+  uint8_t h[wav::kHeaderSize];
+  wav::buildHeader(h, 288000, 48000, 2, 24);  // one second
+  TEST_ASSERT_EQUAL_UINT8(2, h[22]);    // channels
+  TEST_ASSERT_EQUAL_UINT32(48000, (uint32_t)h[24] | h[25] << 8 | h[26] << 16);
+  TEST_ASSERT_EQUAL_UINT32(288000, wav::bytesPerSecond(h));
+  TEST_ASSERT_EQUAL_UINT8(6, h[32]);    // bytes per frame
+  TEST_ASSERT_EQUAL_UINT8(24, h[34]);   // bits per sample
+  // A file left without its header: whole frames of 6 bytes.
+  TEST_ASSERT_EQUAL_UINT32(996, wav::audioBytes(1044, 6));
+  TEST_ASSERT_EQUAL_UINT32(0, wav::audioBytes(44, 6));
 }
 
 // ---- Which notice shows when things happen close together ----
@@ -778,6 +791,7 @@ int main() {
   RUN_TEST(test_wav_header_describes_stereo);
   RUN_TEST(test_wav_repair_claims_whole_stereo_frames);
   RUN_TEST(test_wav_header_says_how_long_a_second_is);
+  RUN_TEST(test_wav_header_describes_24_bit_stereo_at_48000);
   RUN_TEST(test_threshold_steps_up_and_down_through_the_choices);
   RUN_TEST(test_threshold_stops_at_the_ends);
   RUN_TEST(test_threshold_remembered_value_becomes_one_of_the_choices);

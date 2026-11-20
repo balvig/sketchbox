@@ -40,6 +40,15 @@ constexpr uint32_t kLeadMs = 23;
 constexpr bool kWaitBeforeStarting = true;
 
 
+// ---- How fine the recording is ----
+// How many times a second the sound is measured. 44100 (a CD's) or 48000;
+// the codec's library also has 8000, 11025, 16000, 24000 and 32000.
+constexpr uint32_t kSampleRate = 48000;
+// How finely each measurement is written down: 16 or 24 bits. 24 makes
+// files half as big again, and like stereo it is only used with PSRAM (the
+// Fire); without, takes are 16 bits whatever this says.
+constexpr int kBitsPerSample = 24;
+
 // ---- Stereo ----
 // With enough memory (PSRAM again: the Fire, not the Basic) takes are
 // stereo, twice the size. Without it, or with this false, mono: the jack's

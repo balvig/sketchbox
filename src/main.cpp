@@ -1,7 +1,8 @@
 // Sketchbox on an M5Stack core with Module Audio: a recorder that starts a
 // take when it hears something on the line input and ends it after a few
-// seconds of silence. Takes are sketchNNN.wav on the SD card, 16-bit, 44.1
-// kHz: stereo on a core with PSRAM (the Fire), mono without (the Basic).
+// seconds of silence. Takes are sketchNNN.wav on the SD card, at the sample
+// rate and bits set in config.h (48 kHz, 24 bits): stereo and 24 bits on a
+// core with PSRAM (the Fire), mono and 16 bits without (the Basic).
 //
 // It starts armed. Disarming ends a take in progress.
 // Finished takes are sent to Dropbox one by one, oldest first, and then moved
@@ -34,14 +35,32 @@
 
 namespace {
 
-constexpr uint32_t kSampleRate = 44100;
-constexpr size_t kBlockFrames = 256;  // one read from the codec, about 6 ms
-constexpr size_t kBlockBytes = kBlockFrames * 4;  // as read: 16-bit stereo
-// As kept: one channel or two (config::kStereo, and only with PSRAM). Set in
-// setup(), before anything is recorded.
+constexpr uint32_t kSampleRate = config::kSampleRate;
+static_assert(kSampleRate == 8000 || kSampleRate == 11025 || kSampleRate == 16000 || kSampleRate == 24000 ||
+                  kSampleRate == 32000 || kSampleRate == 44100 || kSampleRate == 48000,
+              "config::kSampleRate must be one the codec's library has");
+static_assert(config::kBitsPerSample == 16 || config::kBitsPerSample == 24,
+              "config::kBitsPerSample must be 16 or 24");
+constexpr size_t kBlockFrames = 256;  // one read from the codec, 5 or 6 ms
+// All set in setup(), before anything is recorded.
+// As kept: 16 or 24 bits a sample (config::kBitsPerSample) and one channel
+// or two (config::kStereo); 24 bits and stereo only with PSRAM.
+int bits = 16;
 int channels = 1;
-size_t frameBytes = 2;                  // one moment of a take: 2 bytes a channel
+size_t frameBytes = 2;                  // one moment of a take
 size_t keptBytes = kBlockFrames * 2;    // one block of a take
+// As read from the codec and played back to it: always two channels, each
+// sample in 2 bytes, or in 4 for 24 bits (the sample in the top three).
+size_t blockBytes = kBlockFrames * 4;
+// Read, each pair is the jack's right channel and then its left (measured
+// with a source, 17 Nov 2026). Played, it is the other way round: the left
+// ear first (measured through the codec's own loop, 20 Nov 2026, at 2 and
+// at 4 bytes a sample: see "48 kHz and 24 bits" in CLAUDE.md).
+constexpr int kRightRead = 0, kLeftRead = 1;
+constexpr int kLeftPlayed = 0, kRightPlayed = 1;
+uint8_t* readBlock = nullptr;  // as read
+uint8_t* playBlock = nullptr;  // as played back for monitoring
+uint8_t* keptBlock = nullptr;  // as it goes into a take
 #ifdef LEVELS
 // For measuring: the loudest sample of each channel since last asked. Built
 // only with PLATFORMIO_BUILD_FLAGS=-DLEVELS, which prints them once a second.
@@ -156,7 +175,7 @@ void raise(std::atomic<uint32_t>& target, uint32_t value) {
 
 // Puts one block of a take's audio (mono, or left and right in turn) in the
 // ring for the main loop to write out.
-void keep(const int16_t* block) {
+void keep(const uint8_t* block) {
   if (!ring.put(block, keptBytes)) {
     droppedFrames += kBlockFrames;
     return;
@@ -169,18 +188,19 @@ void keep(const int16_t* block) {
 // take starts and ends, and passes its audio on to the ring. Touches neither
 // the card nor the display.
 //
-// What is read comes in pairs, the jack's right channel first and its left
-// second (the driver is set up right-then-left, and that is what was
-// measured: see "Stereo" in CLAUDE.md). The right arrives as it should. The
-// left arrives quieter, duller and noisy, and is kept as it arrives. Mono
-// keeps the right channel alone and plays it to both ears.
+// What is read comes in pairs, one sample for each of the jack's channels
+// (which is which: kRightRead). Stereo keeps both, as they arrive, and plays
+// each back to its own ear. Mono keeps the right channel alone and plays it
+// to both ears. (Before capacitor C9 came off the module the left arrived
+// quieter, duller and noisy: see CLAUDE.md.)
+// Levels, for the meter and for starting a take, are always on the 16-bit
+// scale, whatever is recorded.
 void captureTask(void*) {
-  static uint8_t block[kBlockBytes];
-  static int16_t kept[kBlockFrames * 2];  // as it goes into a take
-  static int16_t both[kBlockFrames * 2];  // as it is played, in the order it was read
   uint32_t lastReadUs = micros();
+  const bool wide = bits == 24;
+  const bool stereo = channels == 2;
   for (;;) {
-    if (!module.record(block, kBlockBytes)) {
+    if (!module.record(readBlock, blockBytes)) {
       ++readErrors;
       vTaskDelay(1);
       continue;
@@ -190,28 +210,46 @@ void captureTask(void*) {
     if (current == kRecording) raise(longestGapUs, now - lastReadUs);
     lastReadUs = now;
 
-    const int16_t* samples = (const int16_t*)block;
+    const int16_t* narrow = (const int16_t*)readBlock;
+    const int32_t* wideIn = (const int32_t*)readBlock;
+    uint8_t* out = keptBlock;
+    // A sample goes into the file low byte first, in 2 bytes or 3.
+    auto store = [&out, wide](int32_t sample) {
+      *out++ = sample;
+      *out++ = sample >> 8;
+      if (wide) *out++ = sample >> 16;
+    };
     int loudest = 0, loudestLeft = 0;
     for (size_t i = 0; i < kBlockFrames; ++i) {
-      int16_t right = samples[2 * i];
-      if (abs((int)right) > loudest) loudest = abs((int)right);
+      // 16 or 24 bits each, and how loud on the 16-bit scale.
+      int32_t right = wide ? wideIn[2 * i + kRightRead] >> 8 : narrow[2 * i + kRightRead];
+      int32_t left = wide ? wideIn[2 * i + kLeftRead] >> 8 : narrow[2 * i + kLeftRead];
+      int rightLevel = abs(wide ? right >> 8 : right);
+      int leftLevel = abs(wide ? left >> 8 : left);
+      if (rightLevel > loudest) loudest = rightLevel;
 #ifdef LEVELS
-      raise(peakRight, abs((int)right));
-      raise(peakLeftRaw, abs((int)samples[2 * i + 1]));
+      raise(peakRight, rightLevel);
+      raise(peakLeftRaw, leftLevel);
 #endif
-      if (channels == 2) {
-        int16_t left = samples[2 * i + 1];
-        if (abs((int)left) > loudestLeft) loudestLeft = abs((int)left);
-        kept[2 * i] = left;  // a WAV file has the left first
-        kept[2 * i + 1] = right;
-        both[2 * i] = right;
-        both[2 * i + 1] = left;
+      if (stereo) {
+        if (leftLevel > loudestLeft) loudestLeft = leftLevel;
+        store(left);  // a WAV file has the left first
+        store(right);
       } else {
-        kept[i] = right;
-        both[2 * i] = both[2 * i + 1] = right;
+        store(right);
+      }
+      // Monitoring: each channel to its own ear, or the one to both.
+      if (wide) {
+        int32_t* played = (int32_t*)playBlock + 2 * i;
+        played[kRightPlayed] = wideIn[2 * i + kRightRead];
+        played[kLeftPlayed] = wideIn[2 * i + (stereo ? kLeftRead : kRightRead)];
+      } else {
+        int16_t* played = (int16_t*)playBlock + 2 * i;
+        played[kRightPlayed] = right;
+        played[kLeftPlayed] = stereo ? left : right;
       }
     }
-    if (channels == 2) {
+    if (stereo) {
       raise(peakOfRight, loudest);
       raise(peakOfLeft, loudestLeft);
       if (loudestLeft > loudest) loudest = loudestLeft;
@@ -219,10 +257,10 @@ void captureTask(void*) {
     raise(peak, loudest);
     // Monitoring, always on: play back what was read. The codec's own analogue
     // input-to-output path gave no sound on this module (see CLAUDE.md).
-    module.play((const uint8_t*)both, kBlockBytes);
+    module.play(playBlock, blockBytes);
 
     if (current == kListening) {
-      held.add(kept);
+      held.add(keptBlock);
 
       // The take starts on a loud block once there has been enough sound (at
       // once if confirmFrames is 0). The main loop may disarm at the same
@@ -241,12 +279,12 @@ void captureTask(void*) {
         held.forget();
       }
     } else if (current == kRecording) {
-      keep(kept);
-      uint32_t kept = keptFrames.load();
+      keep(keptBlock);
+      uint32_t soFar = keptFrames.load();
       if (loudest >= loudLevel.load()) {
-        lastLoudFrame.store(kept);
+        lastLoudFrame.store(soFar);
         loudFrames += kBlockFrames;
-      } else if (take_rules::ended(kept, lastLoudFrame.load(), kSilenceFrames)) {
+      } else if (take_rules::ended(soFar, lastLoudFrame.load(), kSilenceFrames)) {
         phase.compare_exchange_strong(current, kFinishing);
       }
     } else {
@@ -277,10 +315,10 @@ void repairTakes() {
   root.close();
   for (int i = 0; i < count; ++i) {
     File file = SD.open(found[i], "r+");  // as it is, not emptied
-    // (Taken to be as this device records now, mono or stereo.)
+    // (Taken to be as this device records now: bits, mono or stereo.)
     uint32_t bytes = wav::audioBytes(file.size(), frameBytes);
     uint8_t header[kHeaderSize];
-    wav::buildHeader(header, bytes, kSampleRate, channels);
+    wav::buildHeader(header, bytes, kSampleRate, channels, bits);
     bool ok = file && file.seek(0) && file.write(header, kHeaderSize) == kHeaderSize;
     file.close();
     Serial.printf("%s: was left unfinished, %s (%.1f s)\n", found[i] + 1, ok ? "repaired" : "could not be repaired",
@@ -407,7 +445,7 @@ void finishTake() {
   if (ok && keepFrames > 0) {
     uint32_t keepBytes = keepFrames * frameBytes;
     uint8_t header[kHeaderSize];
-    wav::buildHeader(header, keepBytes, kSampleRate, channels);
+    wav::buildHeader(header, keepBytes, kSampleRate, channels, bits);
     ok = take.seek(0) && take.write(header, kHeaderSize) == kHeaderSize;
     take.close();
     // Cut the silence off the end. The card is mounted at /sd.
@@ -440,8 +478,11 @@ void finishTake() {
     take.close();
     SD.remove(path);
     if (frames > 0) say(ui::kSkipped, "Too short");
-    Serial.printf("%s: not kept (%.2f s of sound over %.2f s)\n", takeName, loud / (float)kSampleRate,
-                  min(lastLoudFrame.load(), frames) / (float)kSampleRate);
+    Serial.printf("%s: not kept (%.2f s of sound over %.2f s), dropped %u frames, buffer peak %u of %u bytes, "
+                  "slowest write %u ms, longest capture gap %u ms\n",
+                  takeName, loud / (float)kSampleRate, min(lastLoudFrame.load(), frames) / (float)kSampleRate,
+                  droppedFrames.load(), ringHighWater.load(), (unsigned)ring.size(), slowestWriteMs,
+                  longestGapUs.load() / 1000);
   }
   if (!ok) cardReady = false;
   phase.store(kDisarmed);
@@ -573,14 +614,15 @@ bool readyToSend(const char* name, uint32_t size) {
   return isTake && !inUse && size > kHeaderSize;
 }
 
-// Replaces the I2S driver the library set up with one that is the same in
-// every way but the size of its buffers (see kDriverBuffers).
+// Replaces the I2S driver the library set up with one of our sample rate,
+// with smaller buffers (see kDriverBuffers), and for 24 bits with 4 bytes a
+// sample where the library has 2 (which doubles those buffers).
 bool shrinkAudioDriver() {
   i2s_driver_uninstall(I2S_NUM_1);
   i2s_config_t setup = {};
   setup.mode = (i2s_mode_t)(I2S_MODE_MASTER | I2S_MODE_TX | I2S_MODE_RX);
   setup.sample_rate = kSampleRate;
-  setup.bits_per_sample = I2S_BITS_PER_SAMPLE_16BIT;
+  setup.bits_per_sample = bits == 24 ? I2S_BITS_PER_SAMPLE_32BIT : I2S_BITS_PER_SAMPLE_16BIT;
   setup.channel_format = I2S_CHANNEL_FMT_RIGHT_LEFT;
   setup.communication_format = I2S_COMM_FORMAT_STAND_I2S;
   setup.intr_alloc_flags = ESP_INTR_FLAG_LEVEL1;
@@ -602,6 +644,8 @@ bool shrinkAudioDriver() {
 
 #ifdef PROBE_INPUTS
 // Diagnostic, built only with -DPROBE_INPUTS: is the LINE/MIC jack stereo?
+// (It reads 16-bit samples, so this build records 16 bits; and its test
+// tones were made to fit at 44.1 kHz: set config::kSampleRate to that.)
 // With a test signal playing into it (440 Hz on the left, 880 Hz on the
 // right), tries each way of connecting the codec's inputs and logs how much
 // of each tone turns up on each recorded channel.
@@ -658,6 +702,51 @@ void probeInputs() {
     }
   }
   M5.In_I2C.writeRegister8(kCodecAddress, ES8388_ADCCONTROL2, 0x00, kI2cHz);
+}
+#endif
+
+#ifdef LEVELS
+// Does what is played come out as it should? The codec's input 2 is wired to
+// its own headphone output, so it can be measured without ears: silence,
+// then a 1 kHz tone at 1 % of full scale on both channels, on the first of
+// each pair only, and on the second only. Printed: the loudest sample that
+// came back at each place in the pair. Only the right channel's loop
+// carries anything (20 Nov 2026): a tone played second comes back first, at
+// about 19, the same at 16 and at 24 bits. Played at a low volume, which
+// this build then keeps, in case it comes out wrong.
+void checkOutput() {
+  module.setSpeakerVolume(40);
+  module.setMicInputLine(ADC_INPUT_LINPUT2_RINPUT2);
+  delay(300);
+  const bool wide = bits == 24;
+  const char* names[] = {"silence", "tone on both", "tone on the first", "tone on the second"};
+  float angle = 0;
+  for (int pass = 0; pass < 4; ++pass) {
+    int back[2] = {0, 0};
+    for (uint32_t n = 0; n < kSampleRate / 2 / kBlockFrames; ++n) {
+      for (size_t i = 0; i < kBlockFrames; ++i) {
+        int tone = (int)(328 * sinf(angle));
+        angle += 2 * PI * 1000 / kSampleRate;
+        if (angle > 2 * PI) angle -= 2 * PI;
+        for (int place = 0; place < 2; ++place) {
+          int value = pass == 1 || pass == 2 + place ? tone : 0;
+          if (wide) {
+            ((int32_t*)playBlock)[2 * i + place] = value * 65536;
+          } else {
+            ((int16_t*)playBlock)[2 * i + place] = value;
+          }
+        }
+      }
+      module.play(playBlock, blockBytes);
+      if (!module.record(readBlock, blockBytes) || n < 20) continue;
+      for (size_t i = 0; i < kBlockFrames * 2; ++i) {
+        int level = abs(wide ? ((int32_t*)readBlock)[i] >> 16 : ((int16_t*)readBlock)[i]);
+        if (level > back[i & 1]) back[i & 1] = level;
+      }
+    }
+    Serial.printf("output, %s: came back first %d, second %d\n", names[pass], back[0], back[1]);
+  }
+  module.setMicInputLine(ADC_INPUT_LINPUT1_RINPUT1);
 }
 #endif
 
@@ -878,18 +967,30 @@ void setup() {
   loudLevel.store(loud_steps::level(loudPercent.load()));
   gainStep = constrain(settings.getInt("gain", 0), 0, 4);  // applied when the codec is set up
 
-  // Stereo needs the room PSRAM gives: twice the audio to hold and to write.
-  if (config::kStereo && psramFound()) channels = 2;
-  frameBytes = 2 * channels;
+  // Stereo and 24 bits need the room PSRAM gives: up to three times the
+  // audio to hold and to write, and twice the audio driver's buffers.
+  if (psramFound()) {
+    if (config::kStereo) channels = 2;
+    bits = config::kBitsPerSample;
+  }
+#ifdef PROBE_INPUTS
+  bits = 16;
+#endif
+  frameBytes = bits / 8 * channels;
   keptBytes = kBlockFrames * frameBytes;
+  blockBytes = kBlockFrames * (bits == 24 ? 8 : 4);
+  readBlock = (uint8_t*)malloc(blockBytes);
+  playBlock = (uint8_t*)malloc(blockBytes);
+  keptBlock = (uint8_t*)malloc(keptBytes);
+  if (!readBlock || !playBlock || !keptBlock) halt("No memory for audio blocks");
 
-  // 2 MB (24 s of mono audio, 12 s of stereo) with PSRAM. Without, only 16
-  // KB (a fifth of a second): the upload stalls when less than roughly 50 KB
+  // 2 MB (7 s of 24-bit stereo at 48 kHz) with PSRAM. Without, only 16
+  // KB (a sixth of a second): the upload stalls when less than roughly 50 KB
   // of memory is free while it runs, and 32 KB here was already too much
   // (see CLAUDE.md).
   size_t ringSize = 0, heldBlocks = 0;
   uint8_t* ringStorage = nullptr;
-  int16_t* heldStorage = nullptr;
+  uint8_t* heldStorage = nullptr;
   if (psramFound()) {
     ringSize = 1 << 21;
     ringStorage = (uint8_t*)ps_malloc(ringSize);
@@ -905,17 +1006,18 @@ void setup() {
   if (config::kWaitBeforeStarting && psramFound()) {
     confirmFrames = kShortestFrames;
     heldBlocks = kLeadBlocks + (confirmFrames + kSilenceFrames) / kBlockFrames + 2;
-    heldStorage = (int16_t*)ps_malloc(heldBlocks * keptBytes);
+    heldStorage = (uint8_t*)ps_malloc(heldBlocks * keptBytes);
   } else {
     heldBlocks = kLeadBlocks + 1;
-    heldStorage = (int16_t*)malloc(heldBlocks * keptBytes);
+    heldStorage = (uint8_t*)malloc(heldBlocks * keptBytes);
   }
   if (!heldStorage) halt("No memory to hold audio");
-  held.begin(heldStorage, heldBlocks, kBlockFrames * channels);  // (it counts samples, not frames)
+  held.begin(heldStorage, heldBlocks, keptBytes);
   listener.begin({(uint32_t)kBlockFrames, kSilenceFrames, confirmFrames, (uint32_t)kLeadBlocks});
 
   if (!M5.In_I2C.scanID(kModuleAddress)) halt("Module Audio not found");
-  // Sets up I2S on the core's standard audio pins, and the codec, at 44.1 kHz.
+  // Sets up I2S on the core's standard audio pins, and the codec. (The rate
+  // and bits are set just below, and the I2S again in shrinkAudioDriver.)
   if (!module.begin(M5.In_I2C)) halt("Module Audio setup failed");
 
   // Input: the LINE/MIC jack. Both of the module's "microphone" settings stay
@@ -934,8 +1036,11 @@ void setup() {
   gainStep = 0;
   applyGain();
   module.setMicAdcVolume(100);  // digital level: 0 dB
-  module.setBitsSample(ES_MODULE_ADC_DAC, BIT_LENGTH_16BITS);
-  module.setSampleRate(SAMPLE_RATE_44K);
+  module.setBitsSample(ES_MODULE_ADC_DAC, bits == 24 ? BIT_LENGTH_24BITS : BIT_LENGTH_16BITS);
+  module.setSampleRate(kSampleRate == 8000 ? SAMPLE_RATE_8K : kSampleRate == 11025 ? SAMPLE_RATE_11K
+                       : kSampleRate == 16000 ? SAMPLE_RATE_16K : kSampleRate == 24000 ? SAMPLE_RATE_24K
+                       : kSampleRate == 32000 ? SAMPLE_RATE_32K : kSampleRate == 44100 ? SAMPLE_RATE_44K
+                       : SAMPLE_RATE_48K);
 
   // Output, for monitoring. As in m5drums, but for the volume: 82 there and
   // here until 19 Nov 2026, when Jens found the headphones quiet. 100 is the
@@ -944,6 +1049,9 @@ void setup() {
   module.setSpeakerOutput(DAC_OUTPUT_OUT1);
   module.setSpeakerVolume(100);
   if (!shrinkAudioDriver()) halt("Audio driver setup failed");
+#ifdef LEVELS
+  checkOutput();
+#endif
 #ifdef PROBE_INPUTS
   probeInputs();
 #endif
@@ -951,8 +1059,8 @@ void setup() {
   Serial.printf("power: battery %d%%, charging %d, power chip setting 0x%02X\n",
                 (int)M5.Power.getBatteryLevel(), (int)M5.Power.isCharging(),
                 M5.In_I2C.readRegister8(0x75, 0x01, 100000));
-  Serial.printf("ready: %s, buffer %u KB (%s), holding back %u ms, card %s\n",
-                channels == 2 ? "stereo" : "mono", (unsigned)(ringSize / 1024),
+  Serial.printf("ready: %u Hz, %d bits, %s, buffer %u KB (%s), holding back %u ms, card %s\n",
+                (unsigned)kSampleRate, bits, channels == 2 ? "stereo" : "mono", (unsigned)(ringSize / 1024),
                 psramFound() ? "PSRAM" : "no PSRAM",
                 (unsigned)(heldBlocks * kBlockFrames * 1000 / kSampleRate), cardReady ? "ok" : "missing");
 
@@ -989,33 +1097,6 @@ void setup() {
     snprintf(when, sizeof(when), "at +%d dB", gainStep * 6);
     settle(when);
   }
-#ifdef LEVELS
-  // Does any setting of the module's three switches quiet the left input?
-  // Each for 3 s: the quietest and the loudest second of each channel.
-  for (int combo = 0; combo < 8; ++combo) {
-    bool headsetMic = combo & 1, mic = combo & 2, american = combo & 4;
-    module.setHPMICStatus(headsetMic ? AUDIO_MIC_OPEN : AUDIO_MIC_CLOSE);
-    module.setMICStatus(mic ? AUDIO_MIC_OPEN : AUDIO_MIC_CLOSE);
-    module.setHPMode(american ? AUDIO_HPMODE_AMERICAN : AUDIO_HPMODE_NATIONAL);
-    delay(500);
-    peakRight.store(0);
-    peakLeftRaw.store(0);
-    int leftLow = 99999, leftHigh = 0, rightLow = 99999, rightHigh = 0;
-    for (int second = 0; second < 3; ++second) {
-      delay(1000);
-      int right = peakRight.exchange(0), left = peakLeftRaw.exchange(0);
-      leftLow = min(leftLow, left);
-      leftHigh = max(leftHigh, left);
-      rightLow = min(rightLow, right);
-      rightHigh = max(rightHigh, right);
-    }
-    Serial.printf("switches: headset mic %d, mic %d, %s: left %d to %d, right %d to %d\n", headsetMic, mic,
-                  american ? "american" : "national", leftLow, leftHigh, rightLow, rightHigh);
-  }
-  module.setHPMICStatus(AUDIO_MIC_CLOSE);
-  module.setMICStatus(AUDIO_MIC_CLOSE);
-  module.setHPMode(AUDIO_HPMODE_NATIONAL);
-#endif
   if (armed) startListening();
 }
 
@@ -1088,6 +1169,8 @@ void loop() {
   view.threshold = loudLevel.load();
   view.gainDb = gainStep * 6;
   view.stereo = channels == 2;
+  view.sampleRate = kSampleRate;
+  view.bits = bits;
 #ifdef LEVELS
   static uint32_t levelsAt = 0;
   if (now - levelsAt >= 1000) {

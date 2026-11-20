@@ -75,6 +75,9 @@ void tick(uint32_t ms) {
   }
   // Something like music: a level that wanders.
   float wander = 0.5f + 0.5f * sinf(clockMs / 130.0f) * sinf(clockMs / 47.0f);
+  // As on the devices: 24 bits go with stereo (the Fire), 16 with mono.
+  recorder.sampleRate = 48000;
+  recorder.bits = recorder.stereo ? 24 : 16;
   bool heard = sound || recorder.state == ui::Recorder::kRecording;
   recorder.level = heard ? (int)(2000 + 20000 * wander) : 40;
   // The other channel in stereo: quieter, and wandering by itself.

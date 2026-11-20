@@ -253,13 +253,16 @@ void drawTeeth(float angle, Colour colour) {
 
 // Everything about the cassette but the reel's teeth, which turn. Shapes that
 // start left of the screen are simply cut off there.
-void drawCassette(bool stereo) {
+void drawCassette(const Recorder& r) {
   lcd.drawRoundRect(-150, 45, 300, 150, 10, kInk);
   lcd.drawRoundRect(-136, 55, 272, 100, 5, kDim);  // the label
   lcd.fillRect(0, 75, 135, 3, accent);
   smallText(1, kDim);
-  lcd.drawString("44.1", 96, 104);
-  lcd.drawString(stereo ? "STEREO" : "MONO", 96, 116);
+  // Rate and bits as "48/24" ("44/16" for 44.1 kHz: the label is narrow).
+  char quality[12];
+  snprintf(quality, sizeof(quality), "%u/%d", (unsigned)(r.sampleRate / 1000), r.bits);
+  lcd.drawString(quality, 96, 104);
+  lcd.drawString(r.stereo ? "STEREO" : "MONO", 96, 116);
   // The window, with the tape wound on the reel.
   lcd.fillCircle(kReelX, kReelY, 22, kFaint);
   lcd.drawCircle(kReelX, kReelY, 22, kDim);
@@ -454,7 +457,7 @@ void drawTape(const Recorder& r) {
   uint32_t now = millis();
 
   if (fresh) {
-    drawCassette(r.stereo);
+    drawCassette(r);
     drawTeeth(angle, kInk);
     // A mark above the meter at the level that starts a take.
     int x = kMeterX + segments(r.threshold) * 8 - 1;

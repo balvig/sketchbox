@@ -908,6 +908,46 @@ version was 5 rows each in the mono bar's 12, with the notice left where
 it was. Scenes `tape-stereo-sending` and `tape-stereo-saved` show the
 moved notice. Flashed to the Fire.
 
+48 kHz and 24 bits (20 Nov 2026, Jens: "let's go with 48/24, set in a
+conf file"): `config::kSampleRate` (48000) and `config::kBitsPerSample`
+(24) in `include/config.h`. The rate applies to both cores. 24 bits, like
+stereo, is only used with PSRAM, so the Fire records 48 kHz, 24 bits,
+stereo (288 KB a second, 3.3 times a 44.1/16 mono take) and the Basic 48
+kHz, 16 bits, mono. For 24 bits the I2S driver runs with 4 bytes a
+sample, the sample in the top three, and the codec is set to 24 bits; the
+file has 3 bytes a sample. Levels, the meter and the level that starts a
+take stay on the 16-bit scale. `wav::buildHeader` takes the bits, and
+`HeldBlocks` holds bytes. The cassette's label says "48/24" (the rate in
+whole kHz, so 44.1 would read "44/16"). 73 tests.
+Measured on the Fire, without ears, with the -DLEVELS build:
+- Input at rest: 10 to 12 on both channels (-70 dB), as before.
+- Output: the codec's input 2 really is wired to its headphone output,
+  but only one channel's loop carries anything. A 1 kHz tone at 1 % of
+  full scale, played at volume 40, comes back at 18 to 20, the same at 16
+  and at 24 bits: so what is played at 24 bits is in the right form.
+- Which is which: a tone played as the second of each pair comes back as
+  the first read. The first read is the jack's right channel (17 Nov,
+  with a source). So, taking the loop to join the same side's output and
+  input, as the board's printing says, playing goes left ear first and
+  reading right channel first. Until now monitoring played pairs back as
+  read, which in stereo (a day old) put each channel in the wrong ear;
+  now each goes to its own (`kRightRead`, `kLeftPlayed` in main.cpp). NOT
+  confirmed by ear: Jens to check with a source on one side only. The
+  files' left and right do not depend on this.
+- The card keeps up: two 3 s takes started over serial (the SCREENSHOT
+  build's `t`), 288 KB a second: no frames dropped, 5 KB of the 2 MB
+  buffer used at most, slowest write 9 ms. Short takes, nothing uploading.
+Not yet done: a take recorded and listened to, a long take, an upload
+(288 KB a second is more than the 250 KB a second uploads have managed,
+so sending now takes longer than the take lasted), the Basic at 48 kHz
+(builds, not flashed: its 16 KB buffer now holds 170 ms). The library's
+`setSampleRate` treats 44.1 and 48 kHz differently (a clock-halving bit
+at 44.1 only); not looked into, 48 kHz measures fine. The -DLEVELS build
+no longer tries the module's eight switch settings; it runs the output
+check at start-up instead and stays at volume 40. The -DPROBE_INPUTS
+build records 16 bits, and its test tones were made for 44.1 kHz.
+A take that is not kept now logs the card's figures too.
+
 Next, in order: more comments from Jens on the screens, if any. On the Fire, repeat the upload test alone
 and during a take. Since the audio driver's buffers were shrunk, a take on
 the Basic recorded with no dropped frames and a longest capture gap of 5 ms;

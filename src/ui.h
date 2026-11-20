@@ -65,6 +65,8 @@ struct Recorder {
   bool formatting;       // it is about to be formatted: nothing moves until that is done
   int sending;           // the number of the recording being uploaded, 0 if none (progress says how far)
   bool stereo;           // takes are stereo (the cassette's label says which)
+  uint32_t sampleRate;   // and their sample rate and bits, also for the label
+  int bits;
 };
 
 void begin();
