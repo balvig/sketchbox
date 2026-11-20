@@ -8,6 +8,7 @@
 #include "card_watch.h"
 #include "file_rows.h"
 #include "held_blocks.h"
+#include "lamp_fade.h"
 #include "loud_steps.h"
 #include "notices.h"
 #include "take_name.h"
@@ -345,6 +346,53 @@ void test_wav_header_describes_24_bit_stereo_at_48000() {
   // A file left without its header: whole frames of 6 bytes.
   TEST_ASSERT_EQUAL_UINT32(996, wav::audioBytes(1044, 6));
   TEST_ASSERT_EQUAL_UINT32(0, wav::audioBytes(44, 6));
+}
+
+// ---- The lamp that changes colour gently ----
+
+void test_lamp_starts_dark_and_stays_put_when_there() {
+  LampFade lamp;
+  TEST_ASSERT_EQUAL_HEX32(0x000000, lamp.colour());
+  TEST_ASSERT_TRUE(lamp.arrived());
+  TEST_ASSERT_FALSE(lamp.step());
+}
+
+void test_lamp_reaches_its_colour_in_steps() {
+  LampFade lamp;
+  lamp.aim(0x00FF00);
+  TEST_ASSERT_TRUE(lamp.step(100));
+  TEST_ASSERT_EQUAL_HEX32(0x006400, lamp.colour());
+  TEST_ASSERT_TRUE(lamp.step(100));
+  TEST_ASSERT_EQUAL_HEX32(0x00C800, lamp.colour());
+  TEST_ASSERT_TRUE(lamp.step(100));  // the last step is the shorter one that is left
+  TEST_ASSERT_EQUAL_HEX32(0x00FF00, lamp.colour());
+  TEST_ASSERT_TRUE(lamp.arrived());
+  TEST_ASSERT_FALSE(lamp.step(100));
+}
+
+void test_lamp_goes_from_green_to_red_one_falling_as_the_other_rises() {
+  LampFade lamp;
+  lamp.aim(0x00FF00);
+  while (lamp.step()) {}
+  lamp.aim(0xFF0000);
+  int steps = 0;
+  while (lamp.step()) {
+    ++steps;
+    // Red and green always add up to full: the lights' current stays level.
+    uint32_t c = lamp.colour();
+    TEST_ASSERT_EQUAL_INT(255, (int)((c >> 16) & 0xFF) + (int)((c >> 8) & 0xFF));
+  }
+  TEST_ASSERT_EQUAL_INT(8, steps);
+  TEST_ASSERT_EQUAL_HEX32(0xFF0000, lamp.colour());
+}
+
+void test_lamp_turns_round_when_aimed_elsewhere_half_way() {
+  LampFade lamp;
+  lamp.aim(0xFF0000);
+  lamp.step(100);
+  lamp.aim(0x000000);
+  TEST_ASSERT_TRUE(lamp.step(100));
+  TEST_ASSERT_EQUAL_HEX32(0x000000, lamp.colour());
 }
 
 // ---- Which notice shows when things happen close together ----
@@ -792,6 +840,10 @@ int main() {
   RUN_TEST(test_wav_repair_claims_whole_stereo_frames);
   RUN_TEST(test_wav_header_says_how_long_a_second_is);
   RUN_TEST(test_wav_header_describes_24_bit_stereo_at_48000);
+  RUN_TEST(test_lamp_starts_dark_and_stays_put_when_there);
+  RUN_TEST(test_lamp_reaches_its_colour_in_steps);
+  RUN_TEST(test_lamp_goes_from_green_to_red_one_falling_as_the_other_rises);
+  RUN_TEST(test_lamp_turns_round_when_aimed_elsewhere_half_way);
   RUN_TEST(test_threshold_steps_up_and_down_through_the_choices);
   RUN_TEST(test_threshold_stops_at_the_ends);
   RUN_TEST(test_threshold_remembered_value_becomes_one_of_the_choices);

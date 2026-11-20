@@ -49,6 +49,13 @@ constexpr uint32_t kSampleRate = 48000;
 // Fire); without, takes are 16 bits whatever this says.
 constexpr int kBitsPerSample = 24;
 
+// ---- The audio module's three lights ----
+// They are a lamp: green while a sound would start a take, red while
+// recording, dark otherwise. How bright, 0 to 100; 0 leaves them dark.
+constexpr int kLampBrightness = 25;
+constexpr uint32_t kLampReady = 0x00FF00;      // as 0xRRGGBB
+constexpr uint32_t kLampRecording = 0xFF0000;
+
 // ---- Stereo ----
 // With enough memory (PSRAM again: the Fire, not the Basic) takes are
 // stereo, twice the size. Without it, or with this false, mono: the jack's

@@ -25,6 +25,7 @@
 #include "card_watch.h"
 #include "dropsync.h"
 #include "held_blocks.h"
+#include "lamp_fade.h"
 #include "loud_steps.h"
 #include "notices.h"
 #include "take_name.h"
@@ -750,6 +751,22 @@ void checkOutput() {
 }
 #endif
 
+// The module's three lights are a lamp: green while a sound would start a
+// take, red while recording, dark otherwise (config.h has the colours and
+// the brightness). It changes over a third of a second and never blinks:
+// sudden changes of the lights reach the recording as noise (CLAUDE.md).
+LampFade lamp;
+
+void showLamp(int current) {
+  static uint32_t steppedAt = 0;
+  if (config::kLampBrightness <= 0) return;
+  lamp.aim(current == kRecording ? config::kLampRecording : current == kListening ? config::kLampReady : 0);
+  uint32_t now = millis();
+  if (now - steppedAt < 40) return;
+  steppedAt = now;
+  if (lamp.step()) module.setAllRGBLED(lamp.colour());
+}
+
 void applyGain() {
   // The enum counts in 3 dB steps.
   module.setMicGain((es_mic_gain_t)(gainStep * 2));
@@ -1048,6 +1065,8 @@ void setup() {
   module.setHPMode(AUDIO_HPMODE_NATIONAL);
   module.setSpeakerOutput(DAC_OUTPUT_OUT1);
   module.setSpeakerVolume(100);
+  module.setRGBBrightness(constrain(config::kLampBrightness, 0, 100));
+  module.setAllRGBLED(0x000000);  // dark until showLamp says otherwise
   if (!shrinkAudioDriver()) halt("Audio driver setup failed");
 #ifdef LEVELS
   checkOutput();
@@ -1097,6 +1116,44 @@ void setup() {
     snprintf(when, sizeof(when), "at +%d dB", gainStep * 6);
     settle(when);
   }
+#ifdef LEVELS
+  // Does the lamp put noise on the input? Each case for 3 s: the quietest
+  // and loudest second of each channel. Steady, then changing between ready
+  // and recording once a second: gently, as showLamp does, and all at once.
+  // (All three lights flashing full white 25 times a second raised the
+  // input's rest level from 10 to about 19, 20 Nov 2026.)
+  struct LampCase { const char* name; uint32_t one, other; bool gently; };
+  const LampCase cases[] = {{"dark", 0, 0, false},
+                            {"ready, steady", config::kLampReady, config::kLampReady, false},
+                            {"ready to recording and back, gently", config::kLampReady, config::kLampRecording, true},
+                            {"ready to recording and back, at once", config::kLampReady, config::kLampRecording, false},
+                            {"dark to ready and back, gently", 0, config::kLampReady, true},
+                            {"dark again", 0, 0, false}};
+  for (const LampCase& c : cases) {
+    LampFade fade;
+    fade.aim(c.one);
+    while (fade.step(255)) {}
+    module.setAllRGBLED(fade.colour());
+    delay(500);
+    peakRight.store(0);
+    peakLeftRaw.store(0);
+    int leftLow = 99999, leftHigh = 0, rightLow = 99999, rightHigh = 0;
+    for (int second = 0; second < 3; ++second) {
+      fade.aim(second & 1 ? c.one : c.other);
+      for (int step = 0; step < 25; ++step) {
+        delay(40);
+        if (fade.step(c.gently ? 32 : 255)) module.setAllRGBLED(fade.colour());
+      }
+      int right = peakRight.exchange(0), left = peakLeftRaw.exchange(0);
+      leftLow = min(leftLow, left);
+      leftHigh = max(leftHigh, left);
+      rightLow = min(rightLow, right);
+      rightHigh = max(rightHigh, right);
+    }
+    Serial.printf("lamp %s: left %d to %d, right %d to %d\n", c.name, leftLow, leftHigh, rightLow, rightHigh);
+  }
+  module.setAllRGBLED(0x000000);
+#endif
   if (armed) startListening();
 }
 
@@ -1156,6 +1213,7 @@ void loop() {
     if (level >= 32760) clippedAt = now ? now : 1;
   }
   current = phase.load();
+  showLamp(current);
   ui::Recorder view = {};
   view.state = current == kRecording ? ui::Recorder::kRecording
                : current == kListening ? ui::Recorder::kReady : ui::Recorder::kOff;

@@ -948,6 +948,46 @@ check at start-up instead and stays at volume 40. The -DPROBE_INPUTS
 build records 16 bits, and its test tones were made for 44.1 kHz.
 A take that is not kept now logs the card's figures too.
 
+The module's three lights, looked into for Jens (20 Nov 2026, he asked
+about "something fun", such as mimicking the meter, and what it would
+cost in battery). Nothing built yet; what they should show is his to
+pick. Facts: three WS2812C-2020 on the module's 3.3 V supply (its
+schematic), driven by the module's own controller, set over I2C with the
+library's `setRGBLED`, `setAllRGBLED` and `setRGBBrightness` (0 to 100).
+By the part's datasheet (mirrored copies), 5 mA a colour at full, so 15
+mA a light on full white and 45 mA for all three, under 0.5 mA each when
+dark. Measured on the Fire with the -DLEVELS build, input at rest, gain
++6 dB, peak of each channel: lights off 10 to 11; steady white, full or a
+third, 10 to 12, so no noise from lights that stay as they are; all
+three switched between full white and off 25 times a second, 18 to 20
+(about 6 dB more noise); the same at a third brightness, 12 to 14. So
+sudden changes of the lights' current reach the recording, in proportion
+to the size of the step. A meter on them should be dim, one colour, and
+fade, and be measured the same way before it is kept. That the lights
+actually lit was not seen by anyone (the noise changing says the current
+did). The device's own current has never been measured (the power chip
+only reports the battery in quarters), so any percentage for battery
+life is an estimate. The -DLEVELS build now runs this lights test at
+start-up (20 s).
+
+The lights are a lamp (20 Nov 2026, Jens chose "the quieter
+alternative" over a meter on them): all three green while a sound would
+start a take, red while recording, dark otherwise (disarmed, no card,
+while a take is being closed). Never blinking, and each change faded
+over a third of a second, red rising as green falls so the lights'
+current stays level (`lib/recorder/lamp_fade.h`, 4 tests; `showLamp` in
+main.cpp). Brightness and the two colours are in config.h
+(`kLampBrightness`, 25 of 100, a guess: nobody has said how bright that
+looks; 0 leaves them dark). Measured with the -DLEVELS build, which now
+tries the lamp's own changes in place of the white flashing: dark,
+steady green, green to red and back once a second (faded, and all at
+once), dark to green and back: the input at rest stayed at 9 to 12 on
+both channels in every case, the same as dark. So no noise from the lamp
+that can be measured this way. By the datasheet's figures one colour on
+three lights at a quarter brightness is about 4 mA. 77 tests. Flashed to
+the Fire; NOT yet seen by anyone, so whether the lights light, which
+colour is which, and how bright they are is for Jens to say.
+
 Next, in order: more comments from Jens on the screens, if any. On the Fire, repeat the upload test alone
 and during a take. Since the audio driver's buffers were shrunk, a take on
 the Basic recorded with no dropped frames and a longest capture gap of 5 ms;
