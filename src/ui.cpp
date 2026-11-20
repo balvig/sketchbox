@@ -149,11 +149,14 @@ void drawCloud(bool linked) {
   if (!linked) lcd.drawLine(243, 16, 259, 4, kRed);
 }
 
+// While charging the outline is green as well as the bars, so that it shows
+// on an empty battery too.
 void drawBattery(int quarters, bool charging) {
   Colour colour = charging ? kGreen : quarters <= 1 ? kRed : kInk;
+  Colour outline = charging ? kGreen : kDim;
   lcd.fillRect(288, 3, 28, 14, kBlack);
-  lcd.drawRect(290, 5, 22, 11, kDim);
-  lcd.fillRect(312, 8, 2, 5, kDim);
+  lcd.drawRect(290, 5, 22, 11, outline);
+  lcd.fillRect(312, 8, 2, 5, outline);
   for (int i = 0; i < quarters; ++i) lcd.fillRect(292 + i * 5, 7, 3, 7, colour);
 }
 
@@ -250,13 +253,13 @@ void drawTeeth(float angle, Colour colour) {
 
 // Everything about the cassette but the reel's teeth, which turn. Shapes that
 // start left of the screen are simply cut off there.
-void drawCassette() {
+void drawCassette(bool stereo) {
   lcd.drawRoundRect(-150, 45, 300, 150, 10, kInk);
   lcd.drawRoundRect(-136, 55, 272, 100, 5, kDim);  // the label
   lcd.fillRect(0, 75, 135, 3, accent);
   smallText(1, kDim);
   lcd.drawString("44.1", 96, 104);
-  lcd.drawString("MONO", 96, 116);
+  lcd.drawString(stereo ? "STEREO" : "MONO", 96, 116);
   // The window, with the tape wound on the reel.
   lcd.fillCircle(kReelX, kReelY, 22, kFaint);
   lcd.drawCircle(kReelX, kReelY, 22, kDim);
@@ -283,25 +286,45 @@ int segments(int level) {
   return constrain((int)lroundf((db - kMeterFloorDb) / -kMeterFloorDb * kSegments), 0, kSegments);
 }
 
-void drawSegment(int i, bool lit, bool clipped) {
-  // The accent colour from -12 dB, red from -3 dB.
-  Colour colour = !lit ? kFaint : i >= 18 ? kRed : i >= 15 ? accent : kInk;
-  if (clipped && i == kSegments - 1) colour = kRed;
-  lcd.fillRect(kMeterX + i * 8, kMeterY, 6, kMeterH, colour);
-}
+// One row of segments, and what it last showed.
+struct Bar {
+  int y, h;
+  int lit;
+  bool clipped;
 
-void drawMeter(int level, bool clipped, bool all) {
-  static int lastLit = 0;
-  static bool lastClipped = false;
-  int lit = segments(level);
-  if (all) {
-    for (int i = 0; i < kSegments; ++i) drawSegment(i, i < lit, clipped);
-  } else {
-    for (int i = min(lit, lastLit); i < max(lit, lastLit); ++i) drawSegment(i, i < lit, clipped);
-    if (clipped != lastClipped) drawSegment(kSegments - 1, lit == kSegments, clipped);
+  void segment(int i, bool on, bool clip) {
+    // The accent colour from -12 dB, red from -3 dB.
+    Colour colour = !on ? kFaint : i >= 18 ? kRed : i >= 15 ? accent : kInk;
+    if (clip && i == kSegments - 1) colour = kRed;
+    lcd.fillRect(kMeterX + i * 8, y, 6, h, colour);
   }
-  lastLit = lit;
-  lastClipped = clipped;
+
+  void show(int level, bool clip, bool all) {
+    int now = segments(level);
+    if (all) {
+      for (int i = 0; i < kSegments; ++i) segment(i, i < now, clip);
+    } else {
+      for (int i = min(now, lit); i < max(now, lit); ++i) segment(i, i < now, clip);
+      if (clip != clipped) segment(kSegments - 1, now == kSegments, clip);
+    }
+    lit = now;
+    clipped = clip;
+  }
+};
+
+// One bar in mono. In stereo two of the same height, the left channel above
+// the right, and the notice moves down to make room (kNoticeStereoY).
+constexpr int kPairGap = 2;
+
+void drawMeter(const Recorder& r, bool all) {
+  static Bar whole = {kMeterY, kMeterH, 0, false};
+  static Bar left = {kMeterY, kMeterH, 0, false}, right = {kMeterY + kMeterH + kPairGap, kMeterH, 0, false};
+  if (r.stereo) {
+    left.show(r.level, r.clipped, all);
+    right.show(r.levelRight, r.clippedRight, all);
+  } else {
+    whole.show(r.level, r.clipped, all);
+  }
 }
 
 // ---- The notice: an icon, a few words, and a bar while a take is sent ----
@@ -317,7 +340,10 @@ const Icon kWarning = {"....#....", "...###...", "...#.#...", "..##.##..", "..##
 
 // The strip of screen the notice lives in. It has an off-screen copy (3 KB),
 // the only one in this file, so that a notice can slide without flickering.
-constexpr int kNoticeX = 162, kNoticeY = 170, kNoticeW = 158, kNoticeH = 10;
+// In stereo it sits lower, under the second bar of the meter, and its last
+// row is then the cassette's last row.
+constexpr int kNoticeX = 162, kNoticeMonoY = 170, kNoticeStereoY = 184, kNoticeW = 158, kNoticeH = 10;
+int noticeY = kNoticeMonoY;
 
 // Draws a notice with the strip's top left corner at x, y of `to`.
 void paintNotice(lgfx::LGFXBase& to, int x, int y, int kind, const char* words, int progress) {
@@ -408,10 +434,10 @@ void drawNotice(const Recorder& r, bool all) {
   if (strip.getBuffer()) {
     strip.fillScreen(kBlack);
     if (step < kHidden) paintNotice(strip, 0, kDrop[step], kind, words, r.progress);
-    strip.pushSprite(kNoticeX, kNoticeY);
+    strip.pushSprite(kNoticeX, noticeY);
   } else {
-    lcd.fillRect(kNoticeX, kNoticeY, kNoticeW, kNoticeH, kBlack);
-    paintNotice(lcd, kNoticeX, kNoticeY, kind, words, r.progress);
+    lcd.fillRect(kNoticeX, noticeY, kNoticeW, kNoticeH, kBlack);
+    paintNotice(lcd, kNoticeX, noticeY, kind, words, r.progress);
   }
 }
 
@@ -428,7 +454,7 @@ void drawTape(const Recorder& r) {
   uint32_t now = millis();
 
   if (fresh) {
-    drawCassette();
+    drawCassette(r.stereo);
     drawTeeth(angle, kInk);
     // A mark above the meter at the level that starts a take.
     int x = kMeterX + segments(r.threshold) * 8 - 1;
@@ -479,11 +505,12 @@ void drawTape(const Recorder& r) {
   text[0] = 0;
   if (r.gainDb) snprintf(text, sizeof(text), "+%d dB", r.gainDb);
   labelLine.show(text, kDim, fresh);
+  noticeY = r.stereo ? kNoticeStereoY : kNoticeMonoY;
   drawNotice(r, fresh);
 
   if (fresh || now - meterAt >= 40) {
     meterAt = now;
-    drawMeter(r.level, r.clipped, fresh);
+    drawMeter(r, fresh);
   }
   // A tape deck's button, no word: what pressing does. Armed, the stop
   // square; disarmed, the record dot. Both white (Jens: not a red dot).

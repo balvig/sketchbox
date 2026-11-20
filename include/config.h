@@ -39,4 +39,16 @@ constexpr uint32_t kLeadMs = 23;
 // the take starts at once and is thrown away afterwards if it was too short.
 constexpr bool kWaitBeforeStarting = true;
 
+
+// ---- Stereo ----
+// With enough memory (PSRAM again: the Fire, not the Basic) takes are
+// stereo, twice the size. Without it, or with this false, mono: the jack's
+// right channel.
+// This needs capacitor C9 off the audio module (done on Jens's, 20 Nov
+// 2026, see CLAUDE.md): with it on, the jack's left channel arrives noisy,
+// and duller and quieter than the right. Nothing is done to either channel.
+// The fault and the cure, with photos:
+// https://yo3hjv.substack.com/p/ham5dsp-another-hw-problem-with-m5stack
+constexpr bool kStereo = true;
+
 }  // namespace config

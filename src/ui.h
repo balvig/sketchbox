@@ -48,8 +48,10 @@ struct Recorder {
   bool cardReady;
   int takeNumber;      // of the take being recorded, or the next one
   uint32_t seconds;    // length of the take being recorded
-  int level;           // input peak, 0 to 32767
+  int level;           // input peak, 0 to 32767; in stereo, the left channel's
   bool clipped;
+  int levelRight;      // in stereo only: the right channel's
+  bool clippedRight;
   int threshold;       // the level that starts a take, same scale
   int gainDb;
   const char* notice;  // the last thing that happened, in a few words (22 letters at most)
@@ -62,6 +64,7 @@ struct Recorder {
   int cardAsked;         // goes up each time the screen should ask whether to format it
   bool formatting;       // it is about to be formatted: nothing moves until that is done
   int sending;           // the number of the recording being uploaded, 0 if none (progress says how far)
+  bool stereo;           // takes are stereo (the cassette's label says which)
 };
 
 void begin();

@@ -308,6 +308,32 @@ void test_wav_repair_claims_all_the_audio_in_whole_samples() {
   TEST_ASSERT_EQUAL_UINT32(1000, wav::audioBytes(1045));  // half a sample dropped
 }
 
+void test_wav_header_describes_stereo() {
+  uint8_t h[wav::kHeaderSize];
+  wav::buildHeader(h, 176400, 44100, 2);  // one second
+  TEST_ASSERT_EQUAL_UINT16(2, get16(h + 22));       // channels
+  TEST_ASSERT_EQUAL_UINT32(44100, get32(h + 24));
+  TEST_ASSERT_EQUAL_UINT32(176400, get32(h + 28));  // bytes per second
+  TEST_ASSERT_EQUAL_UINT16(4, get16(h + 32));       // bytes per frame
+  TEST_ASSERT_EQUAL_UINT16(16, get16(h + 34));      // bits per sample
+  TEST_ASSERT_EQUAL_UINT32(176400, get32(h + 40));
+}
+
+void test_wav_repair_claims_whole_stereo_frames() {
+  TEST_ASSERT_EQUAL_UINT32(1000, wav::audioBytes(1044, 4));
+  TEST_ASSERT_EQUAL_UINT32(1000, wav::audioBytes(1047, 4));  // part of a frame dropped
+  TEST_ASSERT_EQUAL_UINT32(0, wav::audioBytes(44, 4));
+}
+
+void test_wav_header_says_how_long_a_second_is() {
+  uint8_t mono[wav::kHeaderSize], stereo[wav::kHeaderSize], empty[wav::kHeaderSize] = {};
+  wav::buildHeader(mono, 1000, 44100);
+  wav::buildHeader(stereo, 1000, 44100, 2);
+  TEST_ASSERT_EQUAL_UINT32(88200, wav::bytesPerSecond(mono));
+  TEST_ASSERT_EQUAL_UINT32(176400, wav::bytesPerSecond(stereo));
+  TEST_ASSERT_EQUAL_UINT32(0, wav::bytesPerSecond(empty));  // left without its header
+}
+
 // ---- Which notice shows when things happen close together ----
 
 enum { kSaved = 1, kSending, kSent, kSkipped, kProblem };
@@ -749,6 +775,9 @@ int main() {
   RUN_TEST(test_card_that_will_not_mount_is_left_alone_after_a_few_tries);
   RUN_TEST(test_card_taken_out_is_let_go_of);
   RUN_TEST(test_card_changed_between_two_looks_is_mounted_again);
+  RUN_TEST(test_wav_header_describes_stereo);
+  RUN_TEST(test_wav_repair_claims_whole_stereo_frames);
+  RUN_TEST(test_wav_header_says_how_long_a_second_is);
   RUN_TEST(test_threshold_steps_up_and_down_through_the_choices);
   RUN_TEST(test_threshold_stops_at_the_ends);
   RUN_TEST(test_threshold_remembered_value_becomes_one_of_the_choices);

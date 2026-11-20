@@ -1,6 +1,7 @@
 #include "takelist.h"
 
 #include "take_name.h"
+#include "wav_header.h"
 
 #include <SD.h>
 
@@ -83,8 +84,13 @@ void service(bool wanted) {
   int number = take_name::number(name);
   // The file open for the next take is still empty and is left out.
   if (!file.isDirectory() && number > 0 && file.size() > kHeaderSize) {
-    // 16-bit mono at 44.1 kHz after the header.
-    uint32_t seconds = (file.size() - kHeaderSize) / 88200;
+    // Its header says how much of the file is a second: mono and stereo
+    // takes may both be on the card. Left without a header (switched off
+    // while recording, or being recorded now): taken for mono.
+    uint8_t start[32] = {};
+    uint32_t aSecond = file.read(start, sizeof(start)) == sizeof(start) ? wav::bytesPerSecond(start) : 0;
+    if (aSecond == 0) aSecond = 88200;
+    uint32_t seconds = (file.size() - kHeaderSize) / aSecond;
     Take take;
     take.number = number;
     take.seconds = seconds > 32767 ? 32767 : seconds;

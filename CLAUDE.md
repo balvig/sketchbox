@@ -17,6 +17,13 @@ The screen and three buttons replace the Pi version's panel, wiring and case.
 - The module's LINE/MIC jack is stereo, although M5Stack's page
   (docs.m5stack.com/en/module/Module-Audio) calls it mono. Measured 17 Nov
   2026, see "Stereo" below.
+- Capacitor C9 is taken off Jens's module (20 Nov 2026), which stereo
+  needs: with it on, the jack's left channel is dull, quiet and noisy. The
+  fault and the cure are written up, with photos of where C9 is, at
+  https://yo3hjv.substack.com/p/ham5dsp-another-hw-problem-with-m5stack
+  (Adrian YO3HJV, 15 June 2026). Our own measurements are under "C9 is off
+  Jens's module" below. A module that still has its C9 needs
+  `config::kStereo` false.
 - SD card on the display's SPI bus, chip select GPIO4.
 
 ### Fire pin clashes
@@ -760,6 +767,146 @@ output can be measured with a test build. Flashed to the Fire. The same
 day Jens heard noise with the device on USB; cause not looked into (see
 the ground loop remark under "Stereo"; the louder output also lifts
 whatever noise there is by the same 9 dB).
+
+Stereo tried on the Fire and switched off again (19 Nov 2026, Jens: "can
+we try the stereo recording thing now?", then "there's crazy noise coming
+through"). The code is in and stays: `config::kStereo` (now false) with
+PSRAM gives two-channel takes, left first in the file, the cassette's
+label says STEREO, FILES reads each file's length from its header so mono
+and stereo takes can share a card (`wav::bytesPerSecond`), and the left
+channel's loss is undone by `lib/recorder/channel_fix.h` (a first-order
+shelf fitted to the 17 Nov measurements, +16 dB above about 470 Hz, with
+tests). What stops it is noise on the left input itself, not the loss:
+with the gain at +6 dB the right channel idles at a peak of about 10 (-70
+dB) and the left, as it arrives, at 160 to 1300 (-46 to -28 dB), coming
+and going; the correction turns that up to -30 to -15 dB, which is also
+above the threshold, so a take of noise started by itself (sketch004 on
+the Fire's card, 22.7 s). So the 17 Nov note that this channel "sits at
+about -37 dBFS, which is noise" was right after all. Not caused by any of
+the module's switches: all eight settings of setHPMICStatus, setMICStatus
+and setHPMode gave 180 to 450 on the left and 10 on the right. Guess, not
+tested: the left input's branch to the headset-microphone circuit (C9, U6,
+R6 to the supply) brings the supply's noise in, so removing C9 might cure
+both the noise and the loss; that needs soldering. Not known: whether a
+source was plugged into the jack during these measurements (a low source
+impedance would short some of it out, but through 22 k not much). The
+measuring code is in main.cpp, built only with
+`PLATFORMIO_BUILD_FLAGS=-DLEVELS`: each channel's peak once a second, and
+at start-up the eight switch settings for 3 s each. Do not turn kStereo
+on again without telling Jens to take his headphones off first.
+
+The left-channel correction is gone again (19 Nov 2026, Jens: "shouldn't
+we get rid of the left-channel correction"): `channel_fix.h`, its four
+tests and its two settings in config.h are deleted, and the paragraph
+above is out of date on that point. With kStereo on, the left channel
+would now be recorded as it arrives. 72 tests. If the correction is ever
+wanted: a first-order shelf, loss from 74 Hz complete at 468 Hz, fitted
+the 17 Nov measurements to within 1 dB.
+
+Removing C9, looked up for Jens (19 Nov 2026, he is "keen to try", and
+"not great at soldering"). The schematic again, read from the PDF this
+time: jack J1 pin 3 goes through R9 (22 k) to MIC_MONO_IN and on through
+C14 to the codec's LIN1. C9 (100 nF) joins MIC_MONO_IN to a node that has
+R6 (3.3 k) to AUDIO_VDD and goes to U6, an FSUSB42 switch, which connects
+that node to one of the HEADPHONE jack's two sleeve contacts (HP_P1,
+HP_P2) and ground to the other: it is the headset-microphone input and its
+power feed. So through C9 the left line input is tied to the supply by
+3.3 k and to the headphone jack's ground side. C9 has no other job;
+without it only a headset's microphone stops working. Not known: where C9
+is on the board (the schematic has no layout, and no board drawing was
+found), its size (the schematic says only 100nF/50V), and, strictly,
+whether the noise comes in through it: the other candidate is the jack
+side (Q1 and R16, the microphone power feed on pin 3, or simply nothing
+plugged in). A source plugged in and silent shorts the jack side out, so
+noise that stays with a source attached comes in after R9, which leaves
+C9. Check that with the -DLEVELS build before anything is unsoldered.
+
+C9 on the board, from Jens's photos of both sides (19 Nov 2026; board
+"ModuleAudio V1.0 20250311"). A reading of the photo, NOT confirmed with a
+multimeter: U6 is the 10-pin chip with legs on two sides between the two
+jacks, on the side with the codec. Its pin-1 dot is at the corner nearest
+the headphone jack and the board's edge. Two tan (capacitor) parts sit
+beside it: the one on the codec side, between the chip's legs and a black
+resistor, is taken for C9 with R6 next to it; the one on the board-edge
+side, by pin 1, for C17. The reasoning is only that the schematic has two
+capacitors at U6 and the photo two tan parts there, C17 belonging at the
+supply pin. C9 could instead be among the capacitors beside the codec. The
+test that settles it, power off, a cable in the INPUT jack: one end of C9
+reads 22 k to the cable's tip and neither end is joined to its sleeve;
+C17 has one end joined to the sleeve. Size, measured against the chip's
+0.5 mm leg spacing: about 1.0 x 0.5 mm (0402), with 0.4 to 0.5 mm to the
+chip's legs on one side and to the resistor on the other. The numbers
+back C9 as the cause of the loss: 22 k and 100 nF give a corner at 72 Hz
+(measured: from 74 Hz), and R6 behind it a floor of -18 dB (measured:
+-16). By the same sum the supply's noise would reach the left input
+almost whole even with a source plugged in. Marked crops were made in the
+session's scratchpad, not kept in the project.
+
+Confirmed by someone else's write-up, which Jens found (19 Nov 2026):
+https://yo3hjv.substack.com/p/ham5dsp-another-hw-problem-with-m5stack
+(Adrian YO3HJV, 15 June 2026). Same module, same fault: the tip (left) channel
+tilted, "approx. -6db at around 200 Hz and -17db above 500 Hz", the ring
+flat; his cure was removing C9, after which both channels work equally.
+His photo circles the same part as the photo reading above: the tan one
+between the 10-pin chip and the resistor, on the codec's side of the
+chip (his picture is the board turned half round). He left the capacitor
+standing on one pad so it can be put back. He says nothing about noise,
+so that C9 also brings the noise in is still not shown by anyone.
+
+C9 is off Jens's module, and the noise went with it (20 Nov 2026). He
+unsoldered C9 himself, and by accident the black resistor beside it, taken
+for R6, which only fed the same headset-microphone circuit; so the
+HEADPHONE jack is now output only. Measured straight after with the
+-DLEVELS build on the Fire, gain +6 dB, mono: the left channel as it
+arrives idles at a peak of 9 to 12 (-70 dB), the same as the right, in
+all eight switch settings and for 20 s after; it was 180 to 450 before.
+Not known: what was plugged into either jack during this. Not yet
+measured or heard: that the left channel's loss is gone too (that needs a
+source), and a stereo take. kStereo is still false and the measuring
+build is on the Fire (it behaves as the normal one after a 24 s switch
+test at start-up). The rule about telling Jens to take his headphones off
+before turning kStereo on still stands.
+
+Stereo is on (20 Nov 2026, Jens: "ok go ahead"): `config::kStereo` is
+true and the normal build is on the Fire; the Basic, without PSRAM, stays
+mono. Checked first with the measuring build in stereo: both channels
+idle at 9 to 13 (-70 dB) through the eight switch settings and after, and
+no take started by itself. One new thing in the log: the codec's
+switch-on thump now reaches full scale ("loudest 32768", 4322 in mono,
+where only the right channel is looked at); the start-up wait covers it
+(settled after 780 ms). Not yet done by anyone: a stereo take recorded
+and listened to, the left channel's frequency response with C9 off,
+FILES showing the right length for stereo takes, a stereo upload. A
+stereo take is twice the size, so uploads take twice as long. This
+replaces "switched off again" in the sections above. A module that still
+has its C9 needs kStereo false.
+
+The battery's outline is green while charging (20 Nov 2026, Jens: so it
+shows "even when no bars"): outline and bars both green then, where only
+the bars were (`drawBattery` in ui.cpp). Scenes `tape-charging` and
+`tape-charging-empty`. Seen in the simulator; flashed to the Fire.
+
+One meter bar per channel in stereo (20 Nov 2026, Jens asked): on TAPE
+the meter is two thin bars in the space of the one, 5 rows each with 2
+between, the left channel above the right (`Bar` and `drawMeter` in
+ui.cpp); in mono it is the one bar as before. No L or R beside them:
+there is no room at the column's edge, and Jens has not asked. Each bar
+has its own red end for clipping. The mark for the level that starts a
+take is still one triangle above both; a take starts when either channel
+passes it. `ui::Recorder` has `levelRight` and `clippedRight`, and in
+stereo `level` is the left channel's. Scenes `tape-stereo*`. Seen in the
+simulator; flashed to the Fire, not yet looked at there.
+
+The two bars at the single bar's height (20 Nov 2026, Jens: "I wonder
+what it would look like if they use the same height when it was just
+one"): each is 12 rows, 2 between them, the top one where the mono bar
+is, and in stereo the notice sits 14 rows lower (184, `kNoticeStereoY`),
+its last row level with the cassette's. Mono is unchanged. Shown to Jens
+beside the thin version, and he chose this one ("same height is good I
+think"). The thin
+version was 5 rows each in the mono bar's 12, with the notice left where
+it was. Scenes `tape-stereo-sending` and `tape-stereo-saved` show the
+moved notice. Flashed to the Fire.
 
 Next, in order: more comments from Jens on the screens, if any. On the Fire, repeat the upload test alone
 and during a take. Since the audio driver's buffers were shrunk, a take on

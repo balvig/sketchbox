@@ -47,7 +47,7 @@ bool allUploaded = false;
 std::vector<int> gone;  // the numbers of recordings deleted from the made-up card
 extern ui::Recorder recorder;
 void say(ui::Notice kind, const char* words);
-ui::Recorder recorder = {ui::Recorder::kReady, true, 12, 0, 0, false, 1310, 0, "", ui::kQuiet, 0, false, 0, false};
+ui::Recorder recorder = {ui::Recorder::kReady, true, 12, 0, 0, false, 0, false, 1310, 0, "", ui::kQuiet, 0, false, 0, false};
 bool sound = false;  // a made-up signal on the input
 uint32_t formatAt = 0;  // when the made-up formatting began (it takes 6 s)
 
@@ -75,7 +75,11 @@ void tick(uint32_t ms) {
   }
   // Something like music: a level that wanders.
   float wander = 0.5f + 0.5f * sinf(clockMs / 130.0f) * sinf(clockMs / 47.0f);
-  recorder.level = sound || recorder.state == ui::Recorder::kRecording ? (int)(2000 + 20000 * wander) : 40;
+  bool heard = sound || recorder.state == ui::Recorder::kRecording;
+  recorder.level = heard ? (int)(2000 + 20000 * wander) : 40;
+  // The other channel in stereo: quieter, and wandering by itself.
+  float other = 0.5f + 0.5f * sinf(clockMs / 90.0f) * sinf(clockMs / 61.0f);
+  recorder.levelRight = heard ? (int)(600 + 6000 * other) : 40;
 }
 
 }  // namespace sim
@@ -258,6 +262,12 @@ const Scene kScenes[] = {
     {"tape-recording", [] { recorder.state = ui::Recorder::kRecording; }, ""},
     {"tape-off", [] { recorder.state = ui::Recorder::kOff; }, ""},
     {"tape-gain", [] { recorder.gainDb = 12; sound = true; }, ""},
+    {"tape-stereo", [] { recorder.stereo = true; }, ""},
+    {"tape-stereo-gain", [] { recorder.stereo = true; recorder.gainDb = 12; sound = true; }, ""},
+    {"tape-stereo-recording", [] { recorder.stereo = true; recorder.state = ui::Recorder::kRecording; }, ""},
+    {"tape-stereo-clipped", [] { recorder.stereo = true; sound = true; recorder.clippedRight = true; }, ""},
+    {"tape-stereo-sending", [] { recorder.stereo = true; percent = 0; }, ""},
+    {"tape-stereo-saved", [] { recorder.stereo = true; say(ui::kSaved, "sketch011 saved"); }, ""},
     {"tape-saved", [] { say(ui::kSaved, "sketch011 saved"); }, ""},
     {"tape-sent", [] { say(ui::kSaved, "sketch011 saved"); }, "n"},
     {"tape-too-short", [] { say(ui::kSkipped, "Too short"); }, ""},
@@ -266,6 +276,8 @@ const Scene kScenes[] = {
     {"tape-no-card", [] { recorder.cardReady = false; }, ""},
     {"tape-offline-unlinked", [] { wifi = kReconnecting; linked = false; }, ""},
     {"tape-sending", [] { percent = 0; M5.Power.level = 40; }, ""},
+    {"tape-charging", [] { M5.Power.level = 50; M5.Power.charging = true; }, ""},
+    {"tape-charging-empty", [] { M5.Power.level = 0; M5.Power.charging = true; }, ""},
     {"setup", nullptr, "c"},
     {"setup-menu", nullptr, "cbc"},
     {"setup-gain-picked", nullptr, "cbccbc"},

@@ -1,7 +1,7 @@
 // Sketchbox on an M5Stack core with Module Audio: a recorder that starts a
 // take when it hears something on the line input and ends it after a few
-// seconds of silence. Takes are takeNNN.wav on the SD card, 16-bit mono,
-// 44.1 kHz.
+// seconds of silence. Takes are sketchNNN.wav on the SD card, 16-bit, 44.1
+// kHz: stereo on a core with PSRAM (the Fire), mono without (the Basic).
 //
 // It starts armed. Disarming ends a take in progress.
 // Finished takes are sent to Dropbox one by one, oldest first, and then moved
@@ -37,7 +37,16 @@ namespace {
 constexpr uint32_t kSampleRate = 44100;
 constexpr size_t kBlockFrames = 256;  // one read from the codec, about 6 ms
 constexpr size_t kBlockBytes = kBlockFrames * 4;  // as read: 16-bit stereo
-constexpr size_t kMonoBytes = kBlockFrames * 2;   // as kept: the left channel
+// As kept: one channel or two (config::kStereo, and only with PSRAM). Set in
+// setup(), before anything is recorded.
+int channels = 1;
+size_t frameBytes = 2;                  // one moment of a take: 2 bytes a channel
+size_t keptBytes = kBlockFrames * 2;    // one block of a take
+#ifdef LEVELS
+// For measuring: the loudest sample of each channel since last asked. Built
+// only with PLATFORMIO_BUILD_FLAGS=-DLEVELS, which prints them once a second.
+std::atomic<int> peakRight{0}, peakLeftRaw{0};
+#endif
 constexpr size_t kWriteBytes = 4096;  // one write to the card
 constexpr uint32_t kFlushEveryMs = 2000;  // at most this much of a take is lost by switching off
 constexpr uint32_t kCardLookEveryMs = 1000;  // while there is no card: how soon one put in is noticed
@@ -93,6 +102,8 @@ uint32_t confirmFrames = 0; // how much sound there must be before the take star
 // capture task only, once setup() has given it its settings.
 take_rules::Listener listener;
 std::atomic<int> peak{0};
+// In stereo, each channel's own, for the two bars on the screen.
+std::atomic<int> peakOfLeft{0}, peakOfRight{0};
 std::atomic<uint32_t> droppedFrames{0};  // no room in the ring
 std::atomic<uint32_t> ringHighWater{0};  // most bytes waiting at once
 std::atomic<uint32_t> longestGapUs{0};   // longest time between two reads
@@ -143,9 +154,10 @@ void raise(std::atomic<uint32_t>& target, uint32_t value) {
   if (value > target.load()) target.store(value);
 }
 
-// Puts one block of mono audio in the ring for the main loop to write out.
-void keep(const int16_t* mono) {
-  if (!ring.put(mono, kMonoBytes)) {
+// Puts one block of a take's audio (mono, or left and right in turn) in the
+// ring for the main loop to write out.
+void keep(const int16_t* block) {
+  if (!ring.put(block, keptBytes)) {
     droppedFrames += kBlockFrames;
     return;
   }
@@ -157,12 +169,15 @@ void keep(const int16_t* mono) {
 // take starts and ends, and passes its audio on to the ring. Touches neither
 // the card nor the display.
 //
-// The LINE/MIC jack is mono and arrives on the left channel; the right only
-// carries noise. So the left is all that is kept, and it is played to both ears.
+// What is read comes in pairs, the jack's right channel first and its left
+// second (the driver is set up right-then-left, and that is what was
+// measured: see "Stereo" in CLAUDE.md). The right arrives as it should. The
+// left arrives quieter, duller and noisy, and is kept as it arrives. Mono
+// keeps the right channel alone and plays it to both ears.
 void captureTask(void*) {
   static uint8_t block[kBlockBytes];
-  static int16_t mono[kBlockFrames];
-  static int16_t both[kBlockFrames * 2];
+  static int16_t kept[kBlockFrames * 2];  // as it goes into a take
+  static int16_t both[kBlockFrames * 2];  // as it is played, in the order it was read
   uint32_t lastReadUs = micros();
   for (;;) {
     if (!module.record(block, kBlockBytes)) {
@@ -176,12 +191,30 @@ void captureTask(void*) {
     lastReadUs = now;
 
     const int16_t* samples = (const int16_t*)block;
-    int loudest = 0;
+    int loudest = 0, loudestLeft = 0;
     for (size_t i = 0; i < kBlockFrames; ++i) {
-      int16_t v = samples[2 * i];
-      mono[i] = v;
-      both[2 * i] = both[2 * i + 1] = v;
-      if (abs((int)v) > loudest) loudest = abs((int)v);
+      int16_t right = samples[2 * i];
+      if (abs((int)right) > loudest) loudest = abs((int)right);
+#ifdef LEVELS
+      raise(peakRight, abs((int)right));
+      raise(peakLeftRaw, abs((int)samples[2 * i + 1]));
+#endif
+      if (channels == 2) {
+        int16_t left = samples[2 * i + 1];
+        if (abs((int)left) > loudestLeft) loudestLeft = abs((int)left);
+        kept[2 * i] = left;  // a WAV file has the left first
+        kept[2 * i + 1] = right;
+        both[2 * i] = right;
+        both[2 * i + 1] = left;
+      } else {
+        kept[i] = right;
+        both[2 * i] = both[2 * i + 1] = right;
+      }
+    }
+    if (channels == 2) {
+      raise(peakOfRight, loudest);
+      raise(peakOfLeft, loudestLeft);
+      if (loudestLeft > loudest) loudest = loudestLeft;
     }
     raise(peak, loudest);
     // Monitoring, always on: play back what was read. The codec's own analogue
@@ -189,7 +222,7 @@ void captureTask(void*) {
     module.play((const uint8_t*)both, kBlockBytes);
 
     if (current == kListening) {
-      held.add(mono);
+      held.add(kept);
 
       // The take starts on a loud block once there has been enough sound (at
       // once if confirmFrames is 0). The main loop may disarm at the same
@@ -208,7 +241,7 @@ void captureTask(void*) {
         held.forget();
       }
     } else if (current == kRecording) {
-      keep(mono);
+      keep(kept);
       uint32_t kept = keptFrames.load();
       if (loudest >= loudLevel.load()) {
         lastLoudFrame.store(kept);
@@ -244,13 +277,14 @@ void repairTakes() {
   root.close();
   for (int i = 0; i < count; ++i) {
     File file = SD.open(found[i], "r+");  // as it is, not emptied
-    uint32_t bytes = wav::audioBytes(file.size());
+    // (Taken to be as this device records now, mono or stereo.)
+    uint32_t bytes = wav::audioBytes(file.size(), frameBytes);
     uint8_t header[kHeaderSize];
-    wav::buildHeader(header, bytes, kSampleRate);
+    wav::buildHeader(header, bytes, kSampleRate, channels);
     bool ok = file && file.seek(0) && file.write(header, kHeaderSize) == kHeaderSize;
     file.close();
     Serial.printf("%s: was left unfinished, %s (%.1f s)\n", found[i] + 1, ok ? "repaired" : "could not be repaired",
-                  bytes / 2.0f / kSampleRate);
+                  bytes / (float)frameBytes / kSampleRate);
     char shown[12];
     take_name::stem(shown, sizeof(shown), found[i] + 1);
     if (ok) say(ui::kRecovered, "%s recovered", shown);
@@ -364,16 +398,16 @@ void finishTake() {
   bool ok = drain(true);
   char path[24];
   snprintf(path, sizeof(path), "/%s", takeName);
-  uint32_t frames = takeBytes / 2;
+  uint32_t frames = takeBytes / frameBytes;
   uint32_t loud = loudFrames.load();  // how much sound there was
   // What to keep of it: nothing if there was too little sound, otherwise up
   // to shortly after the sound ended.
   uint32_t keepFrames =
       take_rules::framesToKeep(frames, lastLoudFrame.load(), loud, kShortestFrames, kTailFrames);
   if (ok && keepFrames > 0) {
-    uint32_t keepBytes = keepFrames * 2;
+    uint32_t keepBytes = keepFrames * frameBytes;
     uint8_t header[kHeaderSize];
-    wav::buildHeader(header, keepBytes, kSampleRate);
+    wav::buildHeader(header, keepBytes, kSampleRate, channels);
     ok = take.seek(0) && take.write(header, kHeaderSize) == kHeaderSize;
     take.close();
     // Cut the silence off the end. The card is mounted at /sd.
@@ -389,7 +423,7 @@ void finishTake() {
     }
     Serial.printf("%s: %.1f s with %.1f s of sound%s, dropped %u frames, buffer peak %u of %u bytes, "
                   "slowest write %u ms, longest capture gap %u ms\n",
-                  takeName, keepBytes / 2.0 / kSampleRate, loud / (float)kSampleRate,
+                  takeName, keepBytes / (float)frameBytes / kSampleRate, loud / (float)kSampleRate,
                   cut ? "" : " (silence not cut off)",
                   droppedFrames.load(), ringHighWater.load(), (unsigned)ring.size(), slowestWriteMs,
                   longestGapUs.load() / 1000);
@@ -844,9 +878,15 @@ void setup() {
   loudLevel.store(loud_steps::level(loudPercent.load()));
   gainStep = constrain(settings.getInt("gain", 0), 0, 4);  // applied when the codec is set up
 
-  // 2 MB (24 s of audio) with PSRAM. Without, only 16 KB (a fifth of a
-  // second): the upload stalls when less than roughly 50 KB of memory is free
-  // while it runs, and 32 KB here was already too much (see CLAUDE.md).
+  // Stereo needs the room PSRAM gives: twice the audio to hold and to write.
+  if (config::kStereo && psramFound()) channels = 2;
+  frameBytes = 2 * channels;
+  keptBytes = kBlockFrames * frameBytes;
+
+  // 2 MB (24 s of mono audio, 12 s of stereo) with PSRAM. Without, only 16
+  // KB (a fifth of a second): the upload stalls when less than roughly 50 KB
+  // of memory is free while it runs, and 32 KB here was already too much
+  // (see CLAUDE.md).
   size_t ringSize = 0, heldBlocks = 0;
   uint8_t* ringStorage = nullptr;
   int16_t* heldStorage = nullptr;
@@ -865,13 +905,13 @@ void setup() {
   if (config::kWaitBeforeStarting && psramFound()) {
     confirmFrames = kShortestFrames;
     heldBlocks = kLeadBlocks + (confirmFrames + kSilenceFrames) / kBlockFrames + 2;
-    heldStorage = (int16_t*)ps_malloc(heldBlocks * kMonoBytes);
+    heldStorage = (int16_t*)ps_malloc(heldBlocks * keptBytes);
   } else {
     heldBlocks = kLeadBlocks + 1;
-    heldStorage = (int16_t*)malloc(heldBlocks * kMonoBytes);
+    heldStorage = (int16_t*)malloc(heldBlocks * keptBytes);
   }
   if (!heldStorage) halt("No memory to hold audio");
-  held.begin(heldStorage, heldBlocks, kBlockFrames);
+  held.begin(heldStorage, heldBlocks, kBlockFrames * channels);  // (it counts samples, not frames)
   listener.begin({(uint32_t)kBlockFrames, kSilenceFrames, confirmFrames, (uint32_t)kLeadBlocks});
 
   if (!M5.In_I2C.scanID(kModuleAddress)) halt("Module Audio not found");
@@ -911,7 +951,8 @@ void setup() {
   Serial.printf("power: battery %d%%, charging %d, power chip setting 0x%02X\n",
                 (int)M5.Power.getBatteryLevel(), (int)M5.Power.isCharging(),
                 M5.In_I2C.readRegister8(0x75, 0x01, 100000));
-  Serial.printf("ready: buffer %u KB (%s), holding back %u ms, card %s\n", (unsigned)(ringSize / 1024),
+  Serial.printf("ready: %s, buffer %u KB (%s), holding back %u ms, card %s\n",
+                channels == 2 ? "stereo" : "mono", (unsigned)(ringSize / 1024),
                 psramFound() ? "PSRAM" : "no PSRAM",
                 (unsigned)(heldBlocks * kBlockFrames * 1000 / kSampleRate), cardReady ? "ok" : "missing");
 
@@ -948,12 +989,39 @@ void setup() {
     snprintf(when, sizeof(when), "at +%d dB", gainStep * 6);
     settle(when);
   }
+#ifdef LEVELS
+  // Does any setting of the module's three switches quiet the left input?
+  // Each for 3 s: the quietest and the loudest second of each channel.
+  for (int combo = 0; combo < 8; ++combo) {
+    bool headsetMic = combo & 1, mic = combo & 2, american = combo & 4;
+    module.setHPMICStatus(headsetMic ? AUDIO_MIC_OPEN : AUDIO_MIC_CLOSE);
+    module.setMICStatus(mic ? AUDIO_MIC_OPEN : AUDIO_MIC_CLOSE);
+    module.setHPMode(american ? AUDIO_HPMODE_AMERICAN : AUDIO_HPMODE_NATIONAL);
+    delay(500);
+    peakRight.store(0);
+    peakLeftRaw.store(0);
+    int leftLow = 99999, leftHigh = 0, rightLow = 99999, rightHigh = 0;
+    for (int second = 0; second < 3; ++second) {
+      delay(1000);
+      int right = peakRight.exchange(0), left = peakLeftRaw.exchange(0);
+      leftLow = min(leftLow, left);
+      leftHigh = max(leftHigh, left);
+      rightLow = min(rightLow, right);
+      rightHigh = max(rightHigh, right);
+    }
+    Serial.printf("switches: headset mic %d, mic %d, %s: left %d to %d, right %d to %d\n", headsetMic, mic,
+                  american ? "american" : "national", leftLow, leftHigh, rightLow, rightHigh);
+  }
+  module.setHPMICStatus(AUDIO_MIC_CLOSE);
+  module.setMICStatus(AUDIO_MIC_CLOSE);
+  module.setHPMode(AUDIO_HPMODE_NATIONAL);
+#endif
   if (armed) startListening();
 }
 
 void loop() {
-  static uint32_t meterAt = 0, clippedAt = 0;
-  static int level = 0;
+  static uint32_t meterAt = 0, clippedAt = 0, clippedRightAt = 0;
+  static int level = 0, levelRight = 0;
 
   M5.update();
   act(ui::buttons());
@@ -999,6 +1067,11 @@ void loop() {
   if (now - meterAt >= 40) {
     meterAt = now;
     level = peak.exchange(0);
+    if (channels == 2) {  // one bar for each channel; `level` is the left's
+      level = peakOfLeft.exchange(0);
+      levelRight = peakOfRight.exchange(0);
+      if (levelRight >= 32760) clippedRightAt = now ? now : 1;
+    }
     if (level >= 32760) clippedAt = now ? now : 1;
   }
   current = phase.load();
@@ -1010,8 +1083,20 @@ void loop() {
   view.seconds = takeStartedMs ? (now - takeStartedMs) / 1000 : 0;
   view.level = level;
   view.clipped = clippedAt && now - clippedAt < 1000;
+  view.levelRight = levelRight;
+  view.clippedRight = clippedRightAt && now - clippedRightAt < 1000;
   view.threshold = loudLevel.load();
   view.gainDb = gainStep * 6;
+  view.stereo = channels == 2;
+#ifdef LEVELS
+  static uint32_t levelsAt = 0;
+  if (now - levelsAt >= 1000) {
+    levelsAt = now;
+    auto dB = [](int peak) { return peak > 0 ? 20.0f * log10f(peak / 32768.0f) : -99.0f; };
+    int right = peakRight.exchange(0), left = peakLeftRaw.exchange(0);
+    Serial.printf("levels: right %5d (%.0f dB), left %5d (%.0f dB)\n", right, dB(right), left, dB(left));
+  }
+#endif
   const Notice& notice = notices.current(millis());
   view.notice = notice.words;
   view.noticeKind = (ui::Notice)notice.kind;
