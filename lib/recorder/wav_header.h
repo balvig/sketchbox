@@ -55,4 +55,27 @@ inline uint32_t bytesPerSecond(const uint8_t* start) {
   return (uint32_t)start[28] | (uint32_t)start[29] << 8 | (uint32_t)start[30] << 16 | (uint32_t)start[31] << 24;
 }
 
+// What a header says of the audio after it, for playing a take back.
+// `channels` is 0 if it is not a header this firmware could have written
+// (16 or 24 bits, one channel or two).
+struct Format {
+  uint32_t sampleRate;
+  int channels;
+  int bits;
+  uint32_t dataBytes;
+};
+
+inline Format readFormat(const uint8_t* h) {
+  // (Not called "word": Arduino has a macro of that name, which quietly
+  // gave the wrong numbers on the device and not in the tests.)
+  auto two = [h](int at) -> uint32_t { return (uint32_t)h[at] | (uint32_t)h[at + 1] << 8; };
+  auto four = [&two](int at) -> uint32_t { return two(at) | two(at + 2) << 16; };
+  Format none = {0, 0, 0, 0};
+  if (!hasHeader(h) || memcmp(h + 8, "WAVEfmt ", 8) != 0 || memcmp(h + 36, "data", 4) != 0) return none;
+  Format format = {four(24), (int)two(22), (int)two(34), four(40)};
+  bool known = two(20) == 1 && (format.channels == 1 || format.channels == 2) &&
+               (format.bits == 16 || format.bits == 24) && format.sampleRate >= 8000 && format.sampleRate <= 96000;
+  return known ? format : none;
+}
+
 }  // namespace wav

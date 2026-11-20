@@ -1062,8 +1062,104 @@ out on the bottom one, so the outline reads as the way the sound takes.
 1: white like the outline, cassette untouched (my recommendation). 2:
 the same in the accent colour. 3: white, with the cassette stretched to
 rows 40 to 196 so its edges are exactly level with the jacks. Waiting
-for his pick. The code still has the separate dim arrows above and below
-the cassette from before, not flashed.
+for his pick.
+
+Jens: "try 1". Built: `jackArrow` in ui.cpp draws a white arrowhead, 4
+wide and 7 high, on the cassette's top edge pointing in and on its
+bottom edge pointing out, 5 pixels from the screen's left edge
+(`kShellTop`, `kShellBottom`). The separate dim arrows are gone. The
+simulator's picture is the mock-up pixel for pixel. Flashed to the Fire;
+not yet said by Jens whether it lines up and reads well on the device.
+
+Hiss from the built-in speaker (20 Nov 2026, Jens, "a little bit ... if
+I put my ear close by"). Not looked into beyond the code: the speaker's
+amplifier is always powered and its input, GPIO25, is held low since 18
+Nov, so what is left is taken to be the amplifier's own noise. As far as
+I know this core has no pin that switches the amplifier off (from memory
+of M5Unified, not checked). It is not in the recordings or the
+headphones, which come from the module. If it is to go: unplug the
+speaker inside the core. Not known: whether it changes with Wi-Fi or
+uploads.
+
+Playing sketches back, being thought through with Jens (20 Nov 2026).
+Nothing built. He asked whether the built-in speaker could play when
+nothing is plugged in, for hearing the input live and for playing
+sketches back; then "let's wait with the speaker, and think about how to
+play files first". Speaker facts for later: the module's library has
+`getHPInsertStatus` (untried); the core's speaker runs off I2S port 0 and
+the module off port 1; M5Unified's speaker driver by its defaults holds 8
+buffers of 256 and a task, 10 to 15 KB by my estimate, which matters on
+the Basic only. Proposal shown as three mock-ups (`play_mock.py` in the
+session's scratchpad draws them onto the simulator's pictures with the
+display's own font): pressing a sketch on FILES opens its page, "SKETCH
+010 / PLAY OR DELETE?", DELETE on the left button (which then asks the
+question there is now) and PLAY on the right; and two places for the
+playing to show: X on the cassette, TAPE saying PLAY with a play sign
+for the lamp, the sketch's name on the label, the counter running, the
+meters moving and the notice line showing how far (my recommendation),
+or Y on the sketch's own page in FILES with the time and a bar. Open
+questions put to him: X or Y; and what a sound on the input does while a
+sketch plays (I suggested: it starts a take as always and ends the
+playing). To build it: the main loop reads the file (the card shares
+its wires with the display) into a buffer the capture task plays from in
+place of the monitoring; sketches from before 20 Nov are 44.1 kHz,
+16-bit, mono and need converting on the way.
+
+Playing sketches back is built (20 Nov 2026), as Jens then chose: "should
+be Y, and the left button is delete, the right is play (changes to stop).
+Shouldn't say 'play or delete' though, just show the 0:00 / 0 and
+playhead thingy". Pressing a recording in the FILES list opens its own
+page: its name, "0:07 / 2:57" in the accent colour, and a bar. Left is
+DELETE, which asks the question there was before (NO goes back to the
+page); right is PLAY, STOP while it plays; the middle button goes back
+to the list and ends the playing. This replaces "pressing on a recording
+asks about deleting it"; the marked row shows its length again, no
+DELETE? tag (the headings keep theirs). Sound comes out of the module,
+in place of the monitoring, so in the headphones; nothing on the built-in
+speaker.
+- What a take does to it (Jens asked "what happens if you play while
+  recording..."; my rule, not confirmed by him): recording comes first.
+  A take that starts ends the playing, and during a take the right
+  button says RECORDING and does nothing.
+- How: `startPlaying`, `pumpPlaying`, `stopPlaying` in main.cpp. The main
+  loop reads the file in chunks of 512 frames, for at most 10 ms a pass,
+  turns it into audio as the codec is given it (`lib/recorder/
+  play_convert.h`: any of 16 or 24 bits, mono or stereo, any rate, by
+  straight lines between samples; 6 tests) and puts it in a ring of 256
+  KB (two thirds of a second) that the capture task plays from while
+  `playOn`. `wav::readFormat` reads a file's header. Only with PSRAM: on
+  the Basic the page has DELETE alone (`ui::Recorder::canPlay`). It looks
+  for the file in the folder the list had it in and then the other, since
+  an upload may have moved it.
+- Measured on the Fire, without ears, through the codec's own loop (the
+  -DSCREENSHOT build's letters g, p, q, r, x, i, I, with -DLEVELS for a
+  low volume): three test recordings written by the device, 2 s of a 1
+  kHz tone at a tenth of full scale. The old kind (44.1 kHz, 16 bits,
+  mono) and the new (48 kHz, 24 bits, stereo, tone on the right only)
+  both came back at 112, for 2.0 s; the one with the tone on the left
+  only did not come back, as it should not (only the right side loops).
+  Stopping half way works. 112 of 3277 is the same share as the output
+  check's tone once the input's own noise is taken off its 18 to 20, so
+  the level is right.
+- A trap found on the way: a helper named `word` inside `readFormat`
+  worked in the tests and gave wrong numbers on the device, because
+  Arduino has a macro of that name. Do not name things `word` in code the
+  device builds.
+- Not yet done by anyone: listening to it; a real sketch, old or new; a
+  long one; playing during an upload; the page on the device itself.
+  83 tests.
+
+The middle button shows how deep you are, on FILES as on SETUP (20 Nov
+2026, Jens: "apply the 'highlighted button when 3 layers deep' thing from
+the settings throughout, on files list it should say the name of the
+sketch in the center button"). In the list it is the marked row's name
+in a border (SKETCH 010, NOT UPLOADED, UPLOADED; "DELETE?" and my "OPEN"
+before). On a recording's page and on the delete questions it is the
+name on a filled box (the group's name for a group's question). The row
+being uploaded shows its name too, where it said UPLOADING; pressing it
+still does nothing. Not changed: the question about a card that cannot
+be read, which comes up over any screen and is not a level you go into.
+Seen in the simulator; flashed to the Fire.
 
 Next, in order: more comments from Jens on the screens, if any. On the Fire, repeat the upload test alone
 and during a take. Since the audio driver's buffers were shrunk, a take on
@@ -1119,6 +1215,118 @@ device on and off, set up as in m5drums (IP5306 register 0x01, bit 5 on,
 bit 7 off). The firmware cannot see the press, so switching off during a take
 leaves that take without its header. The Fire also has an IP5306 at 0x75
 (M5Stack's page); whether the same setting behaves the same there is untried.
+
+Battery use while off, looked up for Jens (20 Nov 2026), not measured: off
+means the power chip stops making 5 V, so the ESP32, screen, card and
+module get nothing, but the chip itself stays on the battery to watch the
+button. A mirrored copy of the IP5306 datasheet gives 50 uA from the
+battery in standby (VIN 0 V, VBAT 3.7 V); the official one was not opened.
+That is about 1.2 mAh a day: some three months for the Basic bottom's 110
+mAh, over a year for 500 mAh, before the cell's own self-discharge. The
+Module Audio draws nothing from the battery line: on its schematic the
+bus's BAT and 5V pins go nowhere, and everything on it (codec, controller,
+the three lights) hangs off the bus's 3.3 V. It also has a plain green
+light of its own, LED1, through 22 k from that 3.3 V (about 0.06 mA), lit
+whenever the core's 3.3 V is there. Not known: what the battery module
+draws.
+
+OPEN, seen by Jens on the Fire the same day (20 Nov 2026), in his words:
+"when I unplug USB the display turns off but the LED on audio board stays
+lit"; "the audio led turns on when I plug in USB, but not the display";
+"if I push the power button the display comes on as well". Every light on
+the module runs off the core's 3.3 V, so in that dark state the core has
+power but the firmware is not showing anything, and the battery is being
+used (the standby figure above does not apply). The red button also
+resets the processor, and a reset with the power already up starts the
+firmware. So the guess, NOT tested: the processor fails to start when
+power arrives, and only then. Unplugging counts as power arriving: the
+power chip's register 0x01 reads 0x3D, whose bit 2 by the chip's register
+list (from memory) means "start the 5 V again after USB is taken away".
+Switching on with the red button on battery works because the button
+holds the reset while it is pressed. Suspects are the pins the processor
+reads once at reset that the module is wired to: GPIO0 (the module's
+MCLK; low at reset means wait for a download, dark screen) and GPIO12
+(WS; high at reset sets the flash supply wrong, no start). On a reset
+with power up the start-up line reads boot:0x17, both as they should be.
+Not known: which light Jens means (LED1 or the lamp), whether the Basic
+does the same, whether it did before the module's C9 and resistor came
+off. How to look without restarting it, worked out the same day: open
+the port with pyserial leaving DTR and RTS as they are (setting them
+false is what restarts the device; with them left alone nothing came
+over the port and no start-up log appeared), listen a few seconds for a
+start-up loop, then send the ROM's sync command (c0 00 08 24 00 00 00 00
+00 07 07 12 20, 32 times 55, c0) at 115200: a reply containing c0 01 08
+means it is waiting for a download. Tried only on the running firmware
+(no reply, as expected); the dark state has not been probed yet. Until
+this is understood: after unplugging, a lit light on the module means the
+device is on; a press of the red button on battery then switches it off.
+
+Narrowed down, and worked round, the same evening. Jens unplugged:
+"everything turned off for a sec, then the green light turned on", screen
+dark; a press of the red button put the light out (so it was on, and that
+switched it off). Plugged back in from properly off: light and screen
+both came on, and the port showed the firmware's own start-up log without
+anyone resetting it. So the processor fails to start only when the power
+chip brings the 5 V back by itself a second after USB is taken away; why
+is still not known (the suspects above stand; it cannot be probed, since
+the USB that would carry the probe is what has just been removed). The
+dark state has never been probed. Worked round: the firmware now clears
+bit 2 (0x04) of the power chip's register 0x01, which M5Stack's own
+library calls VIN_ENABLE_BIT (`setPowerVin`), so the 5 V is not started
+again and taking USB away switches the device off; the red button
+switches it on. The register now reads 0x39 in the start-up log. The chip
+cuts the power on unplugging either way, so nothing is lost by this that
+worked before, but a device started on USB cannot be carried off running.
+Flashed to the Fire; built for the Basic, not flashed there. Tried by
+Jens on the Fire straight after: "plugging in is seamless, just starts
+charging, unplugging turns it off". So going onto USB while running on
+battery interrupts nothing; only coming off USB does, and that now ends
+in a clean off. The gap on unplugging is the power chip's (a power-bank
+chip with separate charge and boost modes), as far as known not something
+a setting removes; Jens asked whether it should not "in theory just
+continue working", and was told so.
+
+Restart after unplugging, being looked into (20 Nov 2026, Jens: "could
+we not make the reboot work I wonder? instead of turning off?"). Wrong
+above: the dark state CAN be probed, because plugging USB back in is
+seamless and so carries it onto the port. A test build for that,
+`PLATFORMIO_BUILD_FLAGS=-DRESTART_TEST`: it sets bit 2 again, and a task
+prints "alive: up N ms, reset reason R, in setup/loop" once a second.
+Read with the port opened leaving DTR and RTS alone; that was checked to
+restart nothing (the uptime carried on). First try with it: Jens
+unplugged and "this time it worked to reboot"; read after he plugged in
+again: up 18 s, reset reason 1 (power on), in the loop. So the failure
+does not happen every time: twice dark (the normal build, bit 2 as the
+chip had it), once fine (the test build). Not known what decides it.
+Then Jens tried it more times: "it works all the time now...not sure what
+happened will keep an eye out". So the cause is NOT found and the fault
+may come back. Left like this: the normal build sets bit 2 again (Jens
+wants the restart, not the switching off; the "worked round" paragraph
+above is undone, and the start-up log should read 0x3D), and the
+-DRESTART_TEST flag now only adds the once-a-second line. The Fire has the
+build with that line on it. If he sees the dark screen with the green
+light again: he plugs in WITHOUT pressing the red button, and the port is
+read as described above (the alive line, or the ROM's sync) before
+anything is flashed or the port is opened any other way. A flash of the
+normal build takes the alive line away, so while this is open flash the
+Fire with -DRESTART_TEST. Not known whether the Basic does any of this.
+
+Headphone volume (20 Nov 2026, Jens: "I think we need a volume control
+for playback as well", then "mainly for when playing what's being
+recorded, but I guess it should apply to playback too yes"): VOLUME is a
+sixth row on SETUP, between THRESHOLD and COLOR, picked and changed like
+INPUT GAIN. One volume for the live input and for playing back, since
+both come out of the module's headphone jack. Eleven steps of 3 dB, shown
+as "0 dB" (the codec's loudest, what it was fixed at and what a fresh
+device starts with) down to "-30 dB"; there is no off (my choice: Jens
+did not want an option to turn monitoring off). Kept in NVS (`sketchbox`
+/ `volume`, 0 to 10). `lib/recorder/volume_steps.h` turns a step into
+what the module's library wants (3 tests, 86 in all). The rows on SETUP
+are now 32 pixels apart, 38 before. The 1.5 dB per codec setting is from
+the ES8388 datasheet as remembered; not measured (it could be, through
+the codec's own loop). Not known: whether changing it clicks. The -DLEVELS
+build still starts at its own low volume. Scene `setup-volume-picked`.
+Flashed to the Fire; not yet tried by Jens.
 
 Idea for the Pi version, for later (Jens, 17 Nov 2026): its Dropbox linking
 could also leave out the redirect address and have the code pasted in, which

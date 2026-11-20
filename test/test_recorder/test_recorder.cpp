@@ -9,7 +9,9 @@
 #include "file_rows.h"
 #include "held_blocks.h"
 #include "lamp_fade.h"
+#include "play_convert.h"
 #include "loud_steps.h"
+#include "volume_steps.h"
 #include "notices.h"
 #include "take_name.h"
 #include "take_rules.h"
@@ -346,6 +348,107 @@ void test_wav_header_describes_24_bit_stereo_at_48000() {
   // A file left without its header: whole frames of 6 bytes.
   TEST_ASSERT_EQUAL_UINT32(996, wav::audioBytes(1044, 6));
   TEST_ASSERT_EQUAL_UINT32(0, wav::audioBytes(44, 6));
+}
+
+// ---- Playing a take back ----
+
+void test_wav_format_is_read_back_from_a_header() {
+  uint8_t h[wav::kHeaderSize], empty[wav::kHeaderSize] = {};
+  wav::buildHeader(h, 288000, 48000, 2, 24);
+  wav::Format f = wav::readFormat(h);
+  TEST_ASSERT_EQUAL_UINT32(48000, f.sampleRate);
+  TEST_ASSERT_EQUAL_INT(2, f.channels);
+  TEST_ASSERT_EQUAL_INT(24, f.bits);
+  TEST_ASSERT_EQUAL_UINT32(288000, f.dataBytes);
+  wav::buildHeader(h, 1000, 44100);
+  f = wav::readFormat(h);
+  TEST_ASSERT_EQUAL_UINT32(44100, f.sampleRate);
+  TEST_ASSERT_EQUAL_INT(1, f.channels);
+  TEST_ASSERT_EQUAL_INT(16, f.bits);
+  // Not a header, or not audio we know how to play.
+  TEST_ASSERT_EQUAL_INT(0, wav::readFormat(empty).channels);
+  wav::buildHeader(h, 1000, 44100);
+  h[34] = 8;  // 8 bits
+  TEST_ASSERT_EQUAL_INT(0, wav::readFormat(h).channels);
+}
+
+void test_playing_16_bit_mono_gives_both_sides_at_24_bits() {
+  const int16_t file[] = {100, -200, 300, 0};
+  PlayConverter c;
+  c.begin(48000, 1, 16, 48000);
+  int32_t out[2 * 8];
+  size_t used = 0;
+  size_t made = c.convert((const uint8_t*)file, 4, used, out, 8);
+  TEST_ASSERT_EQUAL_UINT32(4, used);
+  TEST_ASSERT_EQUAL_UINT32(3, made);  // (the last frame is only the end of a line)
+  const int32_t expected[] = {25600, 25600, -51200, -51200, 76800, 76800};
+  TEST_ASSERT_EQUAL_INT32_ARRAY(expected, out, 6);
+}
+
+void test_playing_24_bit_stereo_keeps_sides_and_signs() {
+  // Left 0x123456 and -2; right -0x123456 and 1; then one more frame.
+  const uint8_t file[] = {0x56, 0x34, 0x12, 0xAA, 0xCB, 0xED, 0xFE, 0xFF, 0xFF, 0x01, 0x00, 0x00,
+                          0, 0, 0, 0, 0, 0};
+  PlayConverter c;
+  c.begin(48000, 2, 24, 48000);
+  TEST_ASSERT_EQUAL_UINT32(6, c.frameBytes());
+  int32_t out[2 * 8];
+  size_t used = 0;
+  TEST_ASSERT_EQUAL_UINT32(2, c.convert(file, 3, used, out, 8));
+  const int32_t expected[] = {0x123456, -0x123456, -2, 1};
+  TEST_ASSERT_EQUAL_INT32_ARRAY(expected, out, 4);
+}
+
+void test_playing_another_rate_draws_lines_between_samples() {
+  // A file at half the rate: every sample is played, and one half way to the next.
+  const int16_t file[] = {0, 100, 200, 300};
+  PlayConverter c;
+  c.begin(24000, 1, 16, 48000);
+  int32_t out[2 * 16];
+  size_t used = 0;
+  size_t made = c.convert((const uint8_t*)file, 4, used, out, 16);
+  TEST_ASSERT_EQUAL_UINT32(6, made);
+  for (size_t i = 0; i < made; ++i) TEST_ASSERT_EQUAL_INT32((int32_t)i * 50 * 256, out[2 * i]);
+}
+
+void test_playing_44100_at_48000_makes_the_right_amount() {
+  static int16_t file[4410];  // a tenth of a second, rising steadily
+  for (int i = 0; i < 4410; ++i) file[i] = (int16_t)i;
+  PlayConverter c;
+  c.begin(44100, 1, 16, 48000);
+  static int32_t out[2 * 6000];
+  size_t used = 0;
+  size_t made = c.convert((const uint8_t*)file, 4410, used, out, 6000);
+  TEST_ASSERT_EQUAL_UINT32(4410, used);
+  TEST_ASSERT_INT_WITHIN(2, 4800, (int)made);
+  TEST_ASSERT_TRUE(made <= c.most(4410));
+  // Still rising steadily, 44100/48000 of a step at a time.
+  for (size_t i = 1; i < made; ++i) TEST_ASSERT_INT_WITHIN(2, 235, out[2 * i] - out[2 * i - 2]);
+}
+
+void test_playing_in_pieces_gives_the_same_as_all_at_once() {
+  static int16_t file[1000];
+  for (int i = 0; i < 1000; ++i) file[i] = (int16_t)((i * 7919) % 2000 - 1000);
+  static int32_t whole[2 * 1200], pieces[2 * 1200];
+  PlayConverter a, b;
+  a.begin(44100, 1, 16, 48000);
+  b.begin(44100, 1, 16, 48000);
+  size_t used = 0;
+  size_t all = a.convert((const uint8_t*)file, 1000, used, whole, 1200);
+  // In pieces of 37 frames, into room for only 16 at a time.
+  size_t made = 0;
+  for (size_t at = 0; at < 1000;) {
+    size_t piece = 1000 - at < 37 ? 1000 - at : 37, taken = 0;
+    while (taken < piece) {
+      size_t now = 0;
+      made += b.convert((const uint8_t*)(file + at + taken), piece - taken, now, pieces + 2 * made, 16);
+      taken += now;
+    }
+    at += piece;
+  }
+  // (Room that ran out may leave a last frame or two unplayed until the next call.)
+  TEST_ASSERT_INT_WITHIN(16, (int)all, (int)made);
+  TEST_ASSERT_EQUAL_INT32_ARRAY(whole, pieces, 2 * made);
 }
 
 // ---- The lamp that changes colour gently ----
@@ -782,6 +885,33 @@ void test_threshold_level_is_that_percent_of_full_scale() {
   TEST_ASSERT_EQUAL_INT(3932, loud_steps::level(12));
 }
 
+void test_volume_goes_from_the_loudest_down_in_steps_of_3_dB() {
+  TEST_ASSERT_EQUAL_INT(0, volume_steps::db(volume_steps::kTop));
+  TEST_ASSERT_EQUAL_INT(-3, volume_steps::db(volume_steps::kTop - 1));
+  TEST_ASSERT_EQUAL_INT(-30, volume_steps::db(0));
+  TEST_ASSERT_EQUAL_INT(33, volume_steps::setting(volume_steps::kTop));  // the codec's loudest
+  TEST_ASSERT_EQUAL_INT(13, volume_steps::setting(0));
+}
+
+void test_volume_stops_at_the_ends_and_mends_a_wrong_value() {
+  TEST_ASSERT_EQUAL_INT(volume_steps::kTop, volume_steps::step(volume_steps::kTop, +1));
+  TEST_ASSERT_EQUAL_INT(0, volume_steps::step(0, -1));
+  TEST_ASSERT_EQUAL_INT(4, volume_steps::step(5, -1));
+  TEST_ASSERT_EQUAL_INT(volume_steps::kTop, volume_steps::valid(99));
+  TEST_ASSERT_EQUAL_INT(0, volume_steps::valid(-1));
+}
+
+// The module's library is given a percentage and makes it one of the codec's
+// settings: each step must come out as the setting meant, 3 dB apart.
+void test_volume_survives_the_librarys_rounding() {
+  for (int step = 0; step <= volume_steps::kTop; ++step) {
+    int percent = volume_steps::percent(step);
+    TEST_ASSERT_TRUE(percent >= 0 && percent <= 100);
+    TEST_ASSERT_EQUAL_INT(volume_steps::setting(step), (percent * 33 + 50) / 100);
+  }
+  TEST_ASSERT_EQUAL_INT(100, volume_steps::percent(volume_steps::kTop));
+}
+
 int main() {
   UNITY_BEGIN();
   RUN_TEST(test_ring_gives_back_what_was_put_in);
@@ -840,6 +970,12 @@ int main() {
   RUN_TEST(test_wav_repair_claims_whole_stereo_frames);
   RUN_TEST(test_wav_header_says_how_long_a_second_is);
   RUN_TEST(test_wav_header_describes_24_bit_stereo_at_48000);
+  RUN_TEST(test_wav_format_is_read_back_from_a_header);
+  RUN_TEST(test_playing_16_bit_mono_gives_both_sides_at_24_bits);
+  RUN_TEST(test_playing_24_bit_stereo_keeps_sides_and_signs);
+  RUN_TEST(test_playing_another_rate_draws_lines_between_samples);
+  RUN_TEST(test_playing_44100_at_48000_makes_the_right_amount);
+  RUN_TEST(test_playing_in_pieces_gives_the_same_as_all_at_once);
   RUN_TEST(test_lamp_starts_dark_and_stays_put_when_there);
   RUN_TEST(test_lamp_reaches_its_colour_in_steps);
   RUN_TEST(test_lamp_goes_from_green_to_red_one_falling_as_the_other_rises);
@@ -848,5 +984,8 @@ int main() {
   RUN_TEST(test_threshold_stops_at_the_ends);
   RUN_TEST(test_threshold_remembered_value_becomes_one_of_the_choices);
   RUN_TEST(test_threshold_level_is_that_percent_of_full_scale);
+  RUN_TEST(test_volume_goes_from_the_loudest_down_in_steps_of_3_dB);
+  RUN_TEST(test_volume_stops_at_the_ends_and_mends_a_wrong_value);
+  RUN_TEST(test_volume_survives_the_librarys_rounding);
   return UNITY_END();
 }

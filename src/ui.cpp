@@ -52,7 +52,7 @@ constexpr int kBottomLine = 220;
 
 enum Screen { kTape, kSetup, kFiles, kScreens };
 const char* const kNames[kScreens] = {"TAPE", "SETUP", "FILES"};
-enum Setting { kWifi, kDropbox, kInputGain, kTrigger, kColour, kSettings };
+enum Setting { kWifi, kDropbox, kInputGain, kTrigger, kVolume, kColour, kSettings };
 
 int screen = kTape;
 bool fresh = true;  // the screen has just changed: draw all of it
@@ -76,7 +76,11 @@ bool browsing = false;       // FILES: in the list, where left and right move th
 int marked = -1;             // FILES: which row is marked (see file_rows.h)
 int firstRow = 0;            // FILES: which row is at the top of the screen
 int confirmClear = 0;       // FILES: asking whether to delete: 1 the uploaded recordings, 2 the waiting ones, 3 one recording
-takelist::Take one = {};    // FILES: the one recording the question is about
+takelist::Take one = {};    // FILES: the one recording the page or the question is about
+bool sketchOpen = false;    // FILES: that recording's own page is open (delete on the left, play on the right)
+int playingNow = 0;         // the recording being played back, 0 if none
+bool canPlay = false;
+bool recordingNow = false;  // a take is being recorded: nothing is played back meanwhile
 
 void smallText(int size, Colour colour, textdatum_t datum = top_left) {
   lcd.setFont(&fonts::Font0);  // 6 x 8 a letter, times `size`
@@ -543,9 +547,9 @@ void drawTape(const Recorder& r) {
 
 // ---- SETUP -----------------------------------------------------------------
 
-// Five items, one to a row, name on the left and state on the right: Wi-Fi,
-// Dropbox, the input gain, the level that starts a take and the accent
-// colour. In the menu (middle button) one row has a bar beside it; the
+// Six items, one to a row, name on the left and state on the right: Wi-Fi,
+// Dropbox, the input gain, the level that starts a take, how loud the
+// headphones are and the accent colour. In the menu (middle button) one row has a bar beside it; the
 // middle button picks it, the other rows go dim and left and right change
 // its value; holding the middle button instead cancels, and the value goes
 // back. Wi-Fi and Dropbox are not changed on the device but on its web page:
@@ -553,7 +557,7 @@ void drawTape(const Recorder& r) {
 // scan for it, until the middle button puts it away.
 //
 constexpr int kItemX = 10;
-constexpr int kItemY[kSettings] = {30, 68, 106, 144, 182};  // evenly spaced
+constexpr int kItemY[kSettings] = {30, 62, 94, 126, 158, 190};  // evenly spaced
 
 // What there is to scan just now, empty if nothing: the page's address, or on
 // the hotspot the details for joining it (the phone then opens the page).
@@ -625,7 +629,7 @@ void drawCode(const char* code, bool all) {
 
 void drawSetup(const Recorder& r) {
   static Field states[kSettings];
-  static const char* const kItemNames[kSettings] = {"WI-FI", "DROPBOX", "INPUT GAIN", "THRESHOLD", "COLOR"};
+  static const char* const kItemNames[kSettings] = {"WI-FI", "DROPBOX", "INPUT GAIN", "THRESHOLD", "VOLUME", "COLOR"};
   static int lastMarked = -2, lastView = -1;  // (the bottom bar redraws itself when its words change)
   if (states[0].w == 0) {
     for (int i = 0; i < kSettings; ++i) {
@@ -689,6 +693,9 @@ void drawSetup(const Recorder& r) {
   // The level that starts a take, in dB below full scale.
   snprintf(text, sizeof(text), "%d dB", (int)lroundf(20.0f * log10f(max(r.threshold, 1) / 32768.0f)));
   states[kTrigger].show(text, tint(kTrigger, kInk), rows);
+  // How loud the headphones are, in dB below the loudest.
+  snprintf(text, sizeof(text), "%d dB", r.volumeDb);
+  states[kVolume].show(text, tint(kVolume, kInk), rows);
   // The colours to pick from, as swatches, with a small line under the one
   // in use (a frame round it looked like the menu's own marker). Dimmed,
   // they are outlines.
@@ -707,7 +714,7 @@ void drawSetup(const Recorder& r) {
 
   // The middle label says where you are; the side ones what they do there.
   if (adjusting) {
-    bool amount = setting == kInputGain || setting == kTrigger;
+    bool amount = setting == kInputGain || setting == kTrigger || setting == kVolume;
     drawBottom(kItemNames[setting], all, amount ? "-" : "<", amount ? "+" : ">", 2);
   } else if (editing) {
     drawBottom(kItemNames[setting], all, "UP", "DOWN", 1);
@@ -806,15 +813,14 @@ void drawFileRow(int line, int index) {
       // In the list, the marked row stands out and the others step back.
       smallText(2, !browsing || here ? kInk : kDim);
       lcd.drawString(text, 8, y + 4);
-      // Its length; on the marked row, what pressing does instead. While it
-      // is being uploaded, how far that has got: it cannot be deleted then.
+      // Its length. While it is being uploaded, how far that has got: it
+      // is left alone then. (Pressing opens the recording's own page, so
+      // there is no word here for what pressing does.)
       if (beingSent(row)) {
         drawRowBar(line, sendingProgress);
-      } else if (here) {
-        tag(312, y + 8, "DELETE?");
       } else {
         snprintf(text, sizeof(text), "%u:%02u", (unsigned)(take.seconds / 60), (unsigned)(take.seconds % 60));
-        smallText(2, kDim, top_right);
+        smallText(2, here ? kInk : kDim, top_right);
         lcd.drawString(text, 312, y + 4);
       }
       break;
@@ -934,6 +940,45 @@ void drawClearHeading(int count, int most, Colour colour, bool ofWaiting, bool a
   lcd.setTextPadding(0);
 }
 
+// One recording's own page: its name, how far the playing has got out of
+// its length, and a bar for the same. Delete is on the left button and play
+// on the right, which says STOP while it plays; the middle button goes back.
+constexpr int kPlayBarX = 16, kPlayBarY = 116, kPlayBarW = 288, kPlayBarH = 11;
+
+void drawSketch(const Recorder& r) {
+  static uint32_t lastSeconds = ~0u;
+  static int lastDone = -1;
+  bool playingThis = r.playing == one.number;
+  // (During a take nothing is played: recording comes first.)
+  // Two levels in from FILES, so the middle label is the recording's name on
+  // a filled box, as a picked row's is on SETUP.
+  char text[40];
+  snprintf(text, sizeof(text), "SKETCH %03d", one.number);
+  drawBottom(text, fresh, "DELETE", !canPlay ? "" : playingThis ? "STOP" : recordingNow ? "RECORDING" : "PLAY", 2);
+  if (fresh) {
+    lcd.setFont(&fonts::Font0);
+    lcd.setTextSize(3);
+    lcd.setTextDatum(top_left);
+    lcd.setTextColor(kInk, kBlack);
+    lcd.drawString(text, 16, kQuestionTop);
+    lcd.drawRect(kPlayBarX, kPlayBarY, kPlayBarW, kPlayBarH, kDim);
+  }
+  uint32_t at = playingThis ? min(r.playSeconds, (uint32_t)one.seconds) : 0;
+  if (fresh || at != lastSeconds) {
+    lastSeconds = at;
+    snprintf(text, sizeof(text), "%u:%02u / %u:%02u", (unsigned)(at / 60), (unsigned)(at % 60),
+             (unsigned)(one.seconds / 60), (unsigned)(one.seconds % 60));
+    smallText(2, accent);
+    lcd.drawString(text, 16, kQuestionAsks);
+  }
+  int full = kPlayBarW - 4, done = playingThis ? full * constrain(r.playPermille, 0, 1000) / 1000 : 0;
+  if (fresh || done != lastDone) {
+    lastDone = done;
+    lcd.fillRect(kPlayBarX + 2, kPlayBarY + 2, done, kPlayBarH - 4, accent);
+    lcd.fillRect(kPlayBarX + 2 + done, kPlayBarY + 2, full - done, kPlayBarH - 4, kBlack);
+  }
+}
+
 void drawFiles(const Recorder& r) {
   static uint32_t lastVersion = ~0u;
   static int lastLeft = -1, lastMarked = -1, lastFirst = -1, lastBrowsing = -1;
@@ -947,6 +992,7 @@ void drawFiles(const Recorder& r) {
   // does not show for a moment what has just gone.)
   if (r.clearing || (wasClearing && takelist::reading())) {
     confirmClear = 0;
+    sketchOpen = false;
     drawBottom("FILES", fresh);
     int group = r.clearingWaiting ? takelist::waiting() : takelist::total() - takelist::waiting();
     int left = max(0, group - r.cleared);
@@ -973,10 +1019,10 @@ void drawFiles(const Recorder& r) {
   // Asked before anything is deleted: the uploaded recordings, or those
   // still waiting, which are then gone for good.
   if (confirmClear == 3) {  // one recording
-    drawBottom("", fresh, "NO", "YES");
+    snprintf(text, sizeof(text), "SKETCH %03d", one.number);
+    drawBottom(text, fresh, "NO", "YES", 2);
     if (!fresh) return;
     lastVersion = ~0u;  // the list is drawn again afterwards
-    snprintf(text, sizeof(text), "SKETCH %03d", one.number);
     lcd.setFont(&fonts::Font0);
     lcd.setTextSize(3);
     lcd.setTextDatum(top_left);
@@ -991,11 +1037,13 @@ void drawFiles(const Recorder& r) {
     int uploaded = takelist::total() - takelist::waiting();
     int count = ofWaiting ? takelist::waiting() : uploaded;
     // Left says no and right says yes; with nothing to delete, any button
-    // goes back.
+    // goes back. The middle label is the group's name, on a filled box: two
+    // levels in.
+    const char* group = ofWaiting ? "NOT UPLOADED" : "UPLOADED";
     if (count > 0) {
-      drawBottom("", fresh, "NO", "YES");
+      drawBottom(group, fresh, "NO", "YES", 2);
     } else {
-      drawBottom("BACK", fresh, "", "", 1);
+      drawBottom(group, fresh, "", "", 2);
     }
     if (!fresh) return;
     lastVersion = ~0u;  // the list is drawn again afterwards
@@ -1007,6 +1055,11 @@ void drawFiles(const Recorder& r) {
       smallText(2, kDim);
       lcd.drawString("NOTHING TO DELETE", 16, 112);
     }
+    return;
+  }
+  if (sketchOpen) {
+    lastVersion = ~0u;  // the list is drawn again afterwards
+    drawSketch(r);
     return;
   }
 
@@ -1058,10 +1111,15 @@ void drawFiles(const Recorder& r) {
   if (!browsing) {
     drawBottom("FILES", fresh);
   } else {
-    // What pressing does to the marked row: a heading's whole group, or the
-    // one recording.
-    // (Nothing, for the recording that is being uploaded.)
-    drawBottom(beingSent(on) ? "UPLOADING" : "DELETE?", fresh, "UP", "DOWN", 1);
+    // One level in: the middle label is the marked row's name, in a border,
+    // as in the menu on SETUP. (What pressing does: on a heading the row
+    // itself says DELETE?; a recording opens. Nothing, for the recording
+    // that is being uploaded.)
+    snprintf(text, sizeof(text), "FILES");
+    if (on.kind == file_rows::kSketch) snprintf(text, sizeof(text), "SKETCH %03d", takeOn(on).number);
+    if (on.kind == file_rows::kWaitingHeading) snprintf(text, sizeof(text), "NOT UPLOADED");
+    if (on.kind == file_rows::kUploadedHeading) snprintf(text, sizeof(text), "UPLOADED");
+    drawBottom(text, fresh, "UP", "DOWN", 1);
   }
 
   // When only the mark has moved, only the two rows it left and reached are
@@ -1117,6 +1175,8 @@ Action adjust(int step) {
       return step < 0 ? kGainDown : kGainUp;
     case kTrigger:
       return step < 0 ? kThresholdDown : kThresholdUp;
+    case kVolume:
+      return step < 0 ? kVolumeDown : kVolumeUp;
     case kColour:
       accentIndex = (accentIndex + kAccentCount + step) % kAccentCount;
       accent = kAccents[accentIndex];
@@ -1144,10 +1204,23 @@ Action press(int button, bool held) {
       bool ofWaiting = which == 2;
       confirmClear = 0;
       fresh = true;
-      if (step < 0) return kNothing;
-      if (which == 3) return kDeleteOne;
+      if (step < 0) return kNothing;  // (from one recording's question, back to its page)
+      if (which == 3) {
+        sketchOpen = false;
+        return kDeleteOne;
+      }
       if (ofWaiting) return takelist::waiting() > 0 ? kClearWaiting : kNothing;
       return takelist::total() > takelist::waiting() ? kClearUploaded : kNothing;
+    }
+    if (screen == kFiles && sketchOpen) {  // one recording's page: left deletes (after asking), right plays or stops
+      if (step < 0) {
+        confirmClear = 3;
+        fresh = true;
+        return kStopPlaying;
+      }
+      if (!canPlay) return kNothing;
+      if (playingNow == one.number) return kStopPlaying;
+      return recordingNow ? kNothing : kPlay;
     }
     if (screen == kFiles && browsing) {  // up and down the list, round at the ends
       marked = file_rows::step(groups, marked, step);
@@ -1233,10 +1306,18 @@ Action press(int button, bool held) {
         fresh = true;
         return kNothing;
       }
+      // From one recording's page the middle button goes back to the list,
+      // and that ends the playing.
+      if (sketchOpen) {
+        sketchOpen = false;
+        fresh = true;
+        return kStopPlaying;
+      }
       // A press goes into the list, onto its top row; in it, holding comes
-      // back out, and a press asks about deleting what is marked: a
-      // heading's whole group, or the one recording. (Not while the card is
-      // being read again: the list may be about to change.)
+      // back out, and a press acts on what is marked: on a heading it asks
+      // about deleting its whole group, on a recording it opens that
+      // recording's page. (Not while the card is being read again: the list
+      // may be about to change.)
       if (!browsing) {
         if (!held && file_rows::firstMark(groups) >= 0) {
           browsing = true;
@@ -1251,9 +1332,9 @@ Action press(int button, bool held) {
         // (Not the one being uploaded: it is left alone until that is done.)
         if (row.kind == file_rows::kSketch && !beingSent(row)) {
           one = takeOn(row);
-          confirmClear = 3;
+          sketchOpen = true;
         }
-        if (confirmClear) fresh = true;
+        if (confirmClear || sketchOpen) fresh = true;
       }
       return kNothing;
   }
@@ -1270,7 +1351,7 @@ Action buttons() {
       repeatAt = millis() + 400;
       return press(number, false);
     }
-    if (screen == kFiles && browsing && !confirmClear && !cardQuestion && button.isPressed() &&
+    if (screen == kFiles && browsing && !confirmClear && !sketchOpen && !cardQuestion && button.isPressed() &&
         (int32_t)(millis() - repeatAt) >= 0) {
       repeatAt = millis() + 70;
       return press(number, false);
@@ -1326,6 +1407,9 @@ void draw(const Recorder& recorder) {
   if (!recorder.cardUnreadable) cardQuestion = false;  // taken out, or read after all
   sendingNow = recorder.sending;
   sendingProgress = recorder.progress;
+  playingNow = recorder.playing;
+  recordingNow = recorder.state == Recorder::kRecording;
+  canPlay = recorder.canPlay;
   bool over = cardQuestion || recorder.formatting;
   if (over != wasOver) fresh = true;  // the screen under it is drawn again when it goes
   wasOver = over;

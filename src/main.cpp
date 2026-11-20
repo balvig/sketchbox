@@ -26,8 +26,10 @@
 #include "dropsync.h"
 #include "held_blocks.h"
 #include "lamp_fade.h"
+#include "volume_steps.h"
 #include "loud_steps.h"
 #include "notices.h"
+#include "play_convert.h"
 #include "take_name.h"
 #include "take_rules.h"
 #include "takelist.h"
@@ -130,6 +132,28 @@ std::atomic<uint32_t> longestGapUs{0};   // longest time between two reads
 std::atomic<uint32_t> readErrors{0};
 
 
+// ---- Playing a recording back (FILES, on a recording's own page) ----
+// The main loop reads the file and turns it into audio of the kind the codec
+// is given (pumpPlaying), into playRing; while playOn the capture task plays
+// from there in place of the monitoring. Only with PSRAM, where the ring and
+// the buffers live: 256 KB is two thirds of a second, which is how long the
+// main loop may be busy with something else.
+constexpr size_t kPlayRingBytes = 1 << 18;
+constexpr size_t kPlayChunkFrames = 512;  // read from the file at a time
+ByteRing playRing;                        // put in by the main loop, taken out by the capture task
+std::atomic<bool> playOn{false};
+std::atomic<uint32_t> playedFrames{0};    // how much the capture task has played
+File playFile;
+int playNumber = 0;          // the recording being played, 0 if none
+uint32_t playFileLeft = 0;   // bytes of its audio not yet read
+uint32_t playFrames = 0;     // its length, in frames as played
+PlayConverter playConvert;   // (lib/recorder, which has tests)
+uint8_t* playRaw = nullptr;  // a chunk of the file
+int32_t* playOut = nullptr;  // the same as audio for playing; null: this device cannot play back
+size_t playOutRoom = 0;      // frames
+void stopPlaying();
+void startPlaying(ui::Chosen chosen);
+
 File take;
 char takeName[16] = "";
 int nextIndex = 1;   // number of the take that is open or will be opened next
@@ -150,6 +174,7 @@ int cardAsked = 0;
 bool formatWanted = false;
 Preferences settings;
 int gainStep = 0;  // 0 to 4, in steps of 6 dB
+int volumeStep = volume_steps::kTop;  // the headphones: lib/recorder/volume_steps.h
 // What the TAPE screen says has happened. Things that happen close together
 // take turns there (lib/recorder/notices.h, which has tests).
 Notices notices;
@@ -258,6 +283,16 @@ void captureTask(void*) {
     raise(peak, loudest);
     // Monitoring, always on: play back what was read. The codec's own analogue
     // input-to-output path gave no sound on this module (see CLAUDE.md).
+    // A recording being played back takes the place of the monitoring. (If
+    // the main loop has fallen behind with it: silence, not the input.)
+    if (playOn.load()) {
+      if (playRing.waiting() >= blockBytes) {
+        playRing.take(playBlock, blockBytes);
+        playedFrames += kBlockFrames;
+      } else {
+        memset(playBlock, 0, blockBytes);
+      }
+    }
     module.play(playBlock, blockBytes);
 
     if (current == kListening) {
@@ -554,6 +589,7 @@ void watchCard() {
       // stays mounted: FILES can still list it and delete from it, if it is
       // full, say). Nothing may still hold a file when it is unmounted.
       if (take) take.close();
+      stopPlaying();
       takelist::forget();
       SD.end();
       cardMounted = cardReady = false;
@@ -767,6 +803,11 @@ void showLamp(int current) {
   if (lamp.step()) module.setAllRGBLED(lamp.colour());
 }
 
+// How loud the headphones are, for the live input and for playing back alike.
+void applyVolume() {
+  module.setSpeakerVolume(volume_steps::percent(volumeStep));
+}
+
 void applyGain() {
   // The enum counts in 3 dB steps.
   module.setMicGain((es_mic_gain_t)(gainStep * 2));
@@ -777,6 +818,43 @@ void applyGain() {
 // the serial port press buttons (a, b, c; h holds the middle one), t starts a
 // take and s sends
 // back what is on the display, one line of hex (RGB565) per row.
+// For checking playback without ears: g writes three test recordings into
+// /sent (2 s of a 1 kHz tone at a tenth of full scale: 900 as 44.1 kHz 16-bit
+// mono, 901 as 48 kHz 24-bit stereo with the tone on the left only, 902 the
+// same on the right only), p, q and r play them, x stops and removes them,
+// and i and I switch the codec to its input 2, which hears its own headphone
+// output (the right side only), and back. Use with -DLEVELS, which prints
+// what comes in and keeps the volume low.
+void writeTestRecording(int number, uint32_t rate, int channels, int bits, bool left, bool right) {
+  char path[32];
+  snprintf(path, sizeof(path), "/sent/sketch%03d.wav", number);
+  SD.mkdir("/sent");
+  File file = SD.open(path, "w");
+  const uint32_t frames = rate * 2;
+  const int frame = bits / 8 * channels;
+  uint8_t header[kHeaderSize];
+  wav::buildHeader(header, frames * frame, rate, channels, bits);
+  file.write(header, kHeaderSize);
+  static uint8_t chunk[600];
+  size_t filled = 0;
+  for (uint32_t i = 0; i < frames; ++i) {
+    int32_t tone = (int32_t)(3277 * sinf(2 * PI * 1000 * i / rate));  // on the 16-bit scale
+    for (int side = 0; side < channels; ++side) {
+      int32_t sample = channels == 1 || (side == 0 ? left : right) ? tone : 0;
+      if (bits == 24) sample *= 256;
+      chunk[filled++] = sample;
+      chunk[filled++] = sample >> 8;
+      if (bits == 24) chunk[filled++] = sample >> 16;
+    }
+    if (filled == sizeof(chunk)) {
+      file.write(chunk, filled);
+      filled = 0;
+    }
+  }
+  file.write(chunk, filled);
+  file.close();
+  Serial.printf("test: wrote %s\n", path);
+}
 ui::Action serialCommand() {
   if (!Serial.available()) return ui::kNothing;
   switch (Serial.read()) {
@@ -784,6 +862,26 @@ ui::Action serialCommand() {
     case 'b': return ui::press(1, false);
     case 'c': return ui::press(2, false);
     case 'h': return ui::press(1, true);
+    case 'g':
+      writeTestRecording(900, 44100, 1, 16, true, true);
+      writeTestRecording(901, 48000, 2, 24, true, false);
+      writeTestRecording(902, 48000, 2, 24, false, true);
+      break;
+    case 'p': startPlaying({900, true}); break;
+    case 'q': startPlaying({901, true}); break;
+    case 'r': startPlaying({902, true}); break;
+    case 'x':
+      stopPlaying();
+      for (int number = 900; number <= 902; ++number) {
+        char path[32];
+        snprintf(path, sizeof(path), "/sent/sketch%03d.wav", number);
+        SD.remove(path);
+      }
+      takelist::refresh();
+      Serial.println("test: removed");
+      break;
+    case 'i': module.setMicInputLine(ADC_INPUT_LINPUT2_RINPUT2); Serial.println("test: input 2"); break;
+    case 'I': module.setMicInputLine(ADC_INPUT_LINPUT1_RINPUT1); Serial.println("test: input 1"); break;
     case 't': {  // start a take without a sound; it ends as too short
       int expected = kListening;
       phase.compare_exchange_strong(expected, kRecording);
@@ -848,6 +946,98 @@ void clearStep() {
 }
 
 // Deleting one recording from the card (asked for on FILES).
+void stopPlaying() {
+  if (!playNumber) return;
+  playOn.store(false);
+  delay(15);  // let the capture task finish the block it is on
+  playFile.close();
+  playRing.clear();
+  Serial.printf("playing: stopped after %.1f s\n", playedFrames.load() / (float)kSampleRate);
+  playNumber = 0;
+}
+
+// Reads on from the file being played and puts it in the ring as audio for
+// the codec, for a few milliseconds at most. False if the card will not give
+// it.
+bool pumpPlaying() {
+  const size_t fileFrame = playConvert.frameBytes(), playedFrame = blockBytes / kBlockFrames;
+  size_t chunk = kPlayChunkFrames;
+  while (playConvert.most(chunk) > playOutRoom) chunk /= 2;
+  uint32_t began = millis();
+  while (playFileLeft >= fileFrame && millis() - began < 10) {
+    size_t frames = min((uint32_t)chunk, (uint32_t)(playFileLeft / fileFrame));
+    if (playRing.size() - playRing.waiting() < playConvert.most(frames) * playedFrame) break;  // full enough
+    if (playFile.read(playRaw, frames * fileFrame) != frames * fileFrame) return false;
+    playFileLeft -= frames * fileFrame;
+    size_t used = 0;
+    size_t made = playConvert.convert(playRaw, frames, used, playOut, playOutRoom);
+    // As the codec is given it: 24 bits at the top of 4 bytes, or 16 bits in
+    // 2, the left ear first (see kLeftPlayed).
+    if (bits == 24) {
+      for (size_t i = 0; i < made; ++i) {
+        int32_t left = playOut[2 * i], right = playOut[2 * i + 1];
+        playOut[2 * i + kLeftPlayed] = left * 256;
+        playOut[2 * i + kRightPlayed] = right * 256;
+      }
+    } else {
+      int16_t* narrow = (int16_t*)playOut;  // written behind where it is read
+      for (size_t i = 0; i < made; ++i) {
+        int32_t left = playOut[2 * i], right = playOut[2 * i + 1];
+        narrow[2 * i + kLeftPlayed] = left >> 8;
+        narrow[2 * i + kRightPlayed] = right >> 8;
+      }
+    }
+    playRing.put(playOut, made * playedFrame);
+  }
+  return true;
+}
+
+// Plays one recording back through the module, in place of the monitoring.
+// A take that starts meanwhile ends it (the main loop sees to that).
+void startPlaying(ui::Chosen chosen) {
+  stopPlaying();
+  int current = phase.load();
+  if (!playOut || !cardReady || current == kRecording || current == kFinishing || clearing) return;
+  // In the folder the list had it in, or the other one (an upload may have
+  // moved it since); under its name of today, or the one from before the
+  // renaming.
+  char name[16], path[32];
+  for (int attempt = 0; attempt < 4 && !playFile; ++attempt) {
+    bool uploaded = chosen.uploaded != (attempt >= 2);
+    if (attempt & 1) {
+      take_name::makeOld(name, sizeof(name), chosen.number);
+    } else {
+      take_name::make(name, sizeof(name), chosen.number);
+    }
+    snprintf(path, sizeof(path), uploaded ? "/sent/%s" : "/%s", name);
+    if (SD.exists(path)) playFile = SD.open(path, "r");
+  }
+  uint8_t header[kHeaderSize] = {};
+  wav::Format format = {0, 0, 0, 0};
+  size_t got = playFile ? playFile.read(header, kHeaderSize) : 0;
+  if (got == kHeaderSize) format = wav::readFormat(header);
+  if (!format.channels) {
+    if (playFile) playFile.close();
+    say(ui::kProblem, "Could not play it");
+    Serial.printf("playing: recording %d cannot be played (%s, %s)\n", chosen.number, path,
+                  got == kHeaderSize ? "not audio this can play" : "could not be read");
+    return;
+  }
+  playConvert.begin(format.sampleRate, format.channels, format.bits, kSampleRate);
+  playFileLeft = min(format.dataBytes, (uint32_t)(playFile.size() - kHeaderSize));
+  playFrames = (uint32_t)((uint64_t)(playFileLeft / playConvert.frameBytes()) * kSampleRate / format.sampleRate);
+  playedFrames.store(0);
+  playRing.clear();
+  playNumber = chosen.number;
+  Serial.printf("playing %s: %u Hz, %d bits, %s, %.1f s\n", path, (unsigned)format.sampleRate, format.bits,
+                format.channels == 2 ? "stereo" : "mono", playFrames / (float)kSampleRate);
+  if (!pumpPlaying()) {
+    stopPlaying();
+    return;
+  }
+  playOn.store(true);
+}
+
 void deleteOne(ui::Chosen chosen) {
   char name[16], path[32], shown[16] = "";
   bool done = false, inUse = false;
@@ -877,7 +1067,7 @@ void deleteOne(ui::Chosen chosen) {
 }
 
 void act(ui::Action action) {
-  static int gainBefore = 0, loudBefore = config::kLoudPercent;  // for cancelling a change
+  static int gainBefore = 0, loudBefore = config::kLoudPercent, volumeBefore = volume_steps::kTop;  // for cancelling a change
   switch (action) {
     case ui::kArm:
       // Armed but not listening (no card, or the card failed): the button
@@ -897,13 +1087,22 @@ void act(ui::Action action) {
       }
       break;
     case ui::kFormatCard:
+      stopPlaying();
       formatWanted = true;
       break;
+    case ui::kPlay:
+      startPlaying(ui::chosen());
+      break;
+    case ui::kStopPlaying:
+      stopPlaying();
+      break;
     case ui::kDeleteOne:
+      stopPlaying();
       deleteOne(ui::chosen());
       break;
     case ui::kClearUploaded:
     case ui::kClearWaiting:
+      stopPlaying();
       clearing = true;
       clearingWaiting = action == ui::kClearWaiting;
       cleared = 0;
@@ -920,6 +1119,7 @@ void act(ui::Action action) {
     case ui::kRemember:
       gainBefore = gainStep;
       loudBefore = loudPercent.load();
+      volumeBefore = volumeStep;
       break;
     case ui::kRestore:
       if (gainStep != gainBefore) settings.putInt("gain", gainBefore);
@@ -930,7 +1130,21 @@ void act(ui::Action action) {
         loudLevel.store(loud_steps::level(loudBefore));
         settings.putInt("loud", loudBefore);
       }
+      if (volumeStep != volumeBefore) {
+        volumeStep = volumeBefore;
+        settings.putInt("volume", volumeStep);
+        applyVolume();
+      }
       break;
+    case ui::kVolumeUp:
+    case ui::kVolumeDown: {
+      int wanted = volume_steps::step(volumeStep, action == ui::kVolumeUp ? 1 : -1);
+      if (wanted == volumeStep) break;
+      volumeStep = wanted;
+      settings.putInt("volume", volumeStep);  // remembered, like the gain
+      applyVolume();
+      break;
+    }
     case ui::kGainUp:
     case ui::kGainDown:
       gainStep = constrain(gainStep + (action == ui::kGainUp ? 1 : -1), 0, 4);
@@ -954,6 +1168,21 @@ void halt(const char* message) {
 
 }  // namespace
 
+#ifdef RESTART_TEST
+// For finding out why the processor sometimes does not start when the power
+// chip brings the 5 V back after USB is taken away (20 Nov 2026): a line a
+// second says the firmware is alive, for how long, why it last started and
+// how far it has got. Read it after plugging back in, with the port opened
+// so that nothing is restarted.
+const char* volatile stage = "setup";
+void sayAlive(void*) {
+  for (;;) {
+    Serial.printf("alive: up %lu ms, reset reason %d, in %s\n", (unsigned long)millis(), (int)esp_reset_reason(), stage);
+    vTaskDelay(pdMS_TO_TICKS(1000));
+  }
+}
+#endif
+
 void setup() {
   auto cfg = M5.config();
   cfg.serial_baudrate = 115200;
@@ -962,6 +1191,9 @@ void setup() {
   cfg.internal_spk = false;
   cfg.internal_mic = false;
   M5.begin(cfg);
+#ifdef RESTART_TEST
+  xTaskCreatePinnedToCore(sayAlive, "alive", 3072, nullptr, 1, nullptr, 0);
+#endif
 
   // The built-in speaker's amplifier is always on, and its input (GPIO25) is
   // otherwise left floating: it then picks up the display's signals and
@@ -978,11 +1210,20 @@ void setup() {
   // read, so switching off cuts a take in progress short: disarm first.
   M5.In_I2C.bitOff(0x75, 0x01, 0x80, 100000);
   M5.In_I2C.bitOn(0x75, 0x01, 0x20, 100000);
+  // Bit 2 = start the 5 V again by itself after USB is taken away, so that
+  // unplugging restarts the device on battery (the chip cuts the power for
+  // a second whatever this says). Jens wants the restart. Twice on 20 Nov
+  // 2026 the processor did not start when the power came back (dark screen,
+  // the module's light on, battery draining), then it worked every time;
+  // cause not known. For a little while that day this bit was cleared, and
+  // the chip remembers, so it is set here, not just left alone.
+  M5.In_I2C.bitOn(0x75, 0x01, 0x04, 100000);
   ui::begin();
   settings.begin("sketchbox");
   loudPercent.store(loud_steps::valid(settings.getInt("loud", config::kLoudPercent)));
   loudLevel.store(loud_steps::level(loudPercent.load()));
   gainStep = constrain(settings.getInt("gain", 0), 0, 4);  // applied when the codec is set up
+  volumeStep = volume_steps::valid(settings.getInt("volume", volume_steps::kTop));  // the same
 
   // Stereo and 24 bits need the room PSRAM gives: up to three times the
   // audio to hold and to write, and twice the audio driver's buffers.
@@ -1017,6 +1258,19 @@ void setup() {
   }
   if (!ringStorage) halt("No memory for the buffer");
   ring.begin(ringStorage, ringSize);
+  // For playing recordings back, with PSRAM only. (Room for a file at 8 kHz
+  // played at 48: six frames out for each one in.)
+  if (psramFound()) {
+    uint8_t* storage = (uint8_t*)ps_malloc(kPlayRingBytes);
+    playRaw = (uint8_t*)ps_malloc(kPlayChunkFrames * 6);
+    playOutRoom = kPlayChunkFrames * 6 + 2;
+    playOut = (int32_t*)ps_malloc(playOutRoom * 2 * sizeof(int32_t));
+    if (storage && playRaw && playOut) {
+      playRing.begin(storage, kPlayRingBytes);
+    } else {
+      playOut = nullptr;
+    }
+  }
 
   // Room to hold a sound back until it has proved long enough: the longest
   // case is a short sound, almost kSilenceFrames of quiet, then more sound.
@@ -1061,10 +1315,12 @@ void setup() {
 
   // Output, for monitoring. As in m5drums, but for the volume: 82 there and
   // here until 19 Nov 2026, when Jens found the headphones quiet. 100 is the
-  // codec's loudest output setting (0x21 of 0x21 in its registers 46 and 47).
+  // codec's loudest output setting (0x21 of 0x21 in its registers 46 and 47),
+  // and what a fresh device starts with; since 20 Nov it is a setting on
+  // SETUP, remembered.
   module.setHPMode(AUDIO_HPMODE_NATIONAL);
   module.setSpeakerOutput(DAC_OUTPUT_OUT1);
-  module.setSpeakerVolume(100);
+  applyVolume();
   module.setRGBBrightness(constrain(config::kLampBrightness, 0, 100));
   module.setAllRGBLED(0x000000);  // dark until showLamp says otherwise
   if (!shrinkAudioDriver()) halt("Audio driver setup failed");
@@ -1163,6 +1419,9 @@ void loop() {
 
   M5.update();
   act(ui::buttons());
+#ifdef RESTART_TEST
+  stage = "loop";
+#endif
 #ifdef SCREENSHOT
   act(serialCommand());
 #endif
@@ -1176,6 +1435,12 @@ void loop() {
     if (!drain(false)) phase.store(kFinishing);  // card error: finishTake reports it
   }
   if (phase.load() == kFinishing) finishTake();
+  // Playing a recording back: keep its audio coming. It ends at its end, at
+  // a card error, and when a take starts: recording always comes first.
+  if (playNumber) {
+    bool over = playFileLeft < playConvert.frameBytes() && playRing.waiting() < blockBytes;
+    if (over || phase.load() == kRecording || !cardReady || !pumpPlaying()) stopPlaying();
+  }
   if (clearing && phase.load() != kRecording) clearStep();
   // No card, or it failed: has one been put in? Only looked at then, and
   // not while an upload or a delete may still hold a file on the old one.
@@ -1226,9 +1491,15 @@ void loop() {
   view.clippedRight = clippedRightAt && now - clippedRightAt < 1000;
   view.threshold = loudLevel.load();
   view.gainDb = gainStep * 6;
+  view.volumeDb = volume_steps::db(volumeStep);
   view.stereo = channels == 2;
   view.sampleRate = kSampleRate;
   view.bits = bits;
+  view.canPlay = playOut != nullptr;
+  view.playing = playNumber;
+  uint32_t played = playedFrames.load();
+  view.playSeconds = played / kSampleRate;
+  view.playPermille = playFrames ? (int)min((uint64_t)1000, (uint64_t)played * 1000 / playFrames) : 0;
 #ifdef LEVELS
   static uint32_t levelsAt = 0;
   if (now - levelsAt >= 1000) {

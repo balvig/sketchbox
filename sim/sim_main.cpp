@@ -49,6 +49,8 @@ extern ui::Recorder recorder;
 void say(ui::Notice kind, const char* words);
 ui::Recorder recorder = {ui::Recorder::kReady, true, 12, 0, 0, false, 0, false, 1310, 0, "", ui::kQuiet, 0, false, 0, false};
 bool sound = false;  // a made-up signal on the input
+int playingNumber = 0;       // the made-up recording being played back
+uint32_t playingSince = 0, playingLength = 1;
 uint32_t formatAt = 0;  // when the made-up formatting began (it takes 6 s)
 
 void say(ui::Notice kind, const char* words) {
@@ -75,6 +77,13 @@ void tick(uint32_t ms) {
   }
   // Something like music: a level that wanders.
   float wander = 0.5f + 0.5f * sinf(clockMs / 130.0f) * sinf(clockMs / 47.0f);
+  // Playing back: it gets further by itself, and stops at the end.
+  recorder.canPlay = true;
+  uint32_t playedMs = clockMs - playingSince;
+  if (playingNumber && playedMs >= playingLength * 1000) playingNumber = 0;
+  recorder.playing = playingNumber;
+  recorder.playSeconds = playingNumber ? playedMs / 1000 : 0;
+  recorder.playPermille = playingNumber ? (int)(playedMs / playingLength) : 0;
   // As on the devices: 24 bits go with stereo (the Fire), 16 with mono.
   recorder.sampleRate = 48000;
   recorder.bits = recorder.stereo ? 24 : 16;
@@ -174,7 +183,7 @@ namespace sim {
 
 // What the recorder does with what the screens ask for.
 void act(ui::Action action) {
-  static int gainBefore = 0;
+  static int gainBefore = 0, volumeBefore = 0;
   switch (action) {
     case ui::kClearUploaded:
     case ui::kClearWaiting: {
@@ -191,6 +200,17 @@ void act(ui::Action action) {
       say(ui::kCleared, words);
       break;
     }
+    case ui::kPlay:
+      playingNumber = ui::chosen().number;
+      playingSince = clockMs;
+      playingLength = 1;
+      for (int i = 0; i < takelist::count(); ++i) {
+        if (takelist::at(i).number == playingNumber) playingLength = takelist::at(i).seconds ? takelist::at(i).seconds : 1;
+      }
+      break;
+    case ui::kStopPlaying:
+      playingNumber = 0;
+      break;
     case ui::kDeleteOne: {
       static char words[27];
       gone.push_back(ui::chosen().number);
@@ -223,11 +243,19 @@ void act(ui::Action action) {
     case ui::kThresholdDown:
       recorder.threshold = max(recorder.threshold * 2 / 3, 655);
       break;
+    case ui::kVolumeUp:
+      recorder.volumeDb = min(recorder.volumeDb + 3, 0);
+      break;
+    case ui::kVolumeDown:
+      recorder.volumeDb = max(recorder.volumeDb - 3, -30);
+      break;
     case ui::kRemember:
       gainBefore = recorder.gainDb;
+      volumeBefore = recorder.volumeDb;
       break;
     case ui::kRestore:
       recorder.gainDb = gainBefore;
+      recorder.volumeDb = volumeBefore;
       break;
     default:
       break;
@@ -285,7 +313,8 @@ const Scene kScenes[] = {
     {"setup-menu", nullptr, "cbc"},
     {"setup-gain-picked", nullptr, "cbccbc"},
     {"setup-threshold-picked", nullptr, "cbcccb"},
-    {"setup-colour-picked", nullptr, "cbccccbc"},
+    {"setup-volume-picked", nullptr, "cbccccbaa"},
+    {"setup-colour-picked", nullptr, "cbcccccbc"},
     {"setup-reconnecting", [] { wifi = kReconnecting; }, "c"},
     {"setup-unlinked", [] { linked = false; syncStatus = ""; }, "c"},
     {"setup-sending", [] { percent = 0; syncStatus = "Upload 43%  262 KB/s"; }, "c"},
@@ -299,9 +328,16 @@ const Scene kScenes[] = {
     {"files-in-list", nullptr, "ab"},
     {"files-on-sketch", nullptr, "abcc"},
     {"files-on-uploaded", nullptr, "abccc"},
-    {"files-delete-one", nullptr, "abccb"},
-    {"files-delete-one-uploaded", nullptr, "abccccb"},
-    {"files-one-deleted", nullptr, "abccbc"},
+    {"files-sketch", nullptr, "abccb"},
+    {"files-sketch-playing", nullptr, "abccbc"},
+    {"files-sketch-playing-further", nullptr, "abccbcww"},
+    {"files-sketch-played-to-the-end", nullptr, "abcbcwwww"},
+    {"files-sketch-stopped", nullptr, "abccbcwc"},
+    {"files-sketch-while-recording", [] { recorder.state = ui::Recorder::kRecording; }, "abccbc"},
+    {"files-delete-one", nullptr, "abccba"},
+    {"files-delete-one-uploaded", nullptr, "abccccba"},
+    {"files-delete-one-no", nullptr, "abccbaa"},
+    {"files-one-deleted", nullptr, "abccbac"},
     {"files-scrolled", nullptr, "abcccccccccc"},
     {"files-sending", [] { percent = 0; }, "a"},
     {"files-sending-further", [] { percent = 0; }, "awww"},

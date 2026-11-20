@@ -22,11 +22,15 @@ enum Action {
   kGainDown,
   kThresholdUp,
   kThresholdDown,
-  kRemember,  // a setting is about to be changed: note the gain and threshold
+  kVolumeUp,
+  kVolumeDown,
+  kRemember,  // a setting is about to be changed: note the gain, threshold and volume
   kRestore,   // the change was cancelled: put them back as noted
   kClearUploaded,  // delete the uploaded recordings from the card
   kClearWaiting,   // delete those not yet uploaded: they are gone for good
   kDeleteOne,      // delete one recording: chosen() says which
+  kPlay,           // play one recording back: chosen() says which
+  kStopPlaying,    // stop playing, if anything is
   kFormatCard,     // erase the card that cannot be read and format it
 };
 
@@ -67,6 +71,11 @@ struct Recorder {
   bool stereo;           // takes are stereo (the cassette's label says which)
   uint32_t sampleRate;   // and their sample rate and bits, also for the label
   int bits;
+  bool canPlay;          // this device can play recordings back (it needs PSRAM)
+  int playing;           // the number of the recording being played back, 0 if none
+  uint32_t playSeconds;  // how far into it
+  int playPermille;      // the same, in thousandths of its length
+  int volumeDb;          // how loud the headphones are: 0 is the loudest, then -3, -6...
 };
 
 void begin();
