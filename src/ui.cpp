@@ -253,8 +253,25 @@ void drawTeeth(float angle, Colour colour) {
 
 // Everything about the cassette but the reel's teeth, which turn. Shapes that
 // start left of the screen are simply cut off there.
+// Which jack is which. Both are on the device's left edge, and by M5Stack's
+// size drawings the input is level with row 40 of the screen and the
+// headphones with row 196 (see CLAUDE.md): all but where the cassette's top
+// and bottom edges are (kShellTop, kShellBottom). So the arrowheads ride on
+// those edges, pointing in on the one and out on the other, and the outline
+// reads as the way the sound takes.
+constexpr int kShellTop = 45, kShellBottom = 194;
+
+void jackArrow(int y, bool in) {
+  for (int i = 0; i < 4; ++i) {
+    int half = in ? 3 - i : i;
+    lcd.drawFastVLine(5 + i, y - half, 2 * half + 1, kInk);
+  }
+}
+
 void drawCassette(const Recorder& r) {
-  lcd.drawRoundRect(-150, 45, 300, 150, 10, kInk);
+  lcd.drawRoundRect(-150, kShellTop, 300, kShellBottom - kShellTop + 1, 10, kInk);
+  jackArrow(kShellTop, true);
+  jackArrow(kShellBottom, false);
   lcd.drawRoundRect(-136, 55, 272, 100, 5, kDim);  // the label
   lcd.fillRect(0, 75, 135, 3, accent);
   smallText(1, kDim);

@@ -1018,6 +1018,53 @@ headphones: only with them unplugged, and only after telling Jens.
 Jens's choice (20 Nov 2026): "I'll turn down the synth". So no step
 below 0 dB is being built and the test above was not run.
 
+Which jack is which, on the screen (20 Nov 2026, Jens: "I keep
+forgetting which input is in and which is out", wants it shown subtly,
+"without ruining the tape UI, bonus points for integrating it"). Where
+the jacks are, from Jens: with the screen facing you and the buttons at
+the bottom, both are on the LEFT edge, INPUT above, headphones below. By
+my measuring of his photo the input jack is level with roughly the
+middle of the screen's upper half and the headphone jack with the strip
+below the screen; not exact. The module's lights are then on the top
+edge. The left edge is where the cassette comes in, so the marks go on
+the cassette: an arrow pointing in at the left edge of its window, at
+the reel's height, and a mark in the little box at its bottom left.
+Three mock-ups shown (drawn onto a picture, not built): A arrows only, B
+arrows with IN and OUT, C arrow in and a headphones sign for out. I
+recommended C.
+
+Jens's answer: "ideally they would sit right next to the jacks, simple
+(arrows) is fine". So position came first and the marks left the
+cassette. Where the jacks are against the screen, measured on M5Stack's
+own size drawings (the module's, M144_Model_sizel, and the Fire's,
+"module size.jpg", both linked from their pages), which supersedes my
+guess from the photo above: the screen's picture area starts 12.1 mm
+below the device's top edge and is 30.2 mm tall; the jacks' centres are
+17.2 and 36.9 mm below the same edge, 20 mm apart. That puts the input
+level with row 40 of the 240 and the headphones with row 196, taking the
+module's outline to sit flush with the core's; good to perhaps 4 rows
+(half a millimetre). Those rows are the cassette's top and bottom
+edges, so the arrows sit just clear of it: a small dim arrow pointing in
+at row 39 and one pointing out at row 201, 4 wide and 7 high, at the left
+edge (`jackArrow`, `kJackInY`, `kJackOutY` in ui.cpp). On TAPE only.
+Built for both cores and seen in the simulator; NOT flashed: the Fire was
+off USB when it was ready. Whether they line up with the real jacks is
+for Jens to say (8 rows to a millimetre).
+
+Then Jens (same day): "I wonder if we can do this holistically,
+tweaking the tape design too, but without compromising its look too
+much". The cassette's top and bottom edges are at rows 45 and 194, so
+they already run past the two jacks to within 5 and 2 rows (0.6 and 0.25
+mm, inside what the measuring is good for). Idea shown as three
+mock-ups, drawn onto a picture, not built: arrowheads riding on the
+cassette's own outline at the left edge, pointing in on the top edge and
+out on the bottom one, so the outline reads as the way the sound takes.
+1: white like the outline, cassette untouched (my recommendation). 2:
+the same in the accent colour. 3: white, with the cassette stretched to
+rows 40 to 196 so its edges are exactly level with the jacks. Waiting
+for his pick. The code still has the separate dim arrows above and below
+the cassette from before, not flashed.
+
 Next, in order: more comments from Jens on the screens, if any. On the Fire, repeat the upload test alone
 and during a take. Since the audio driver's buffers were shrunk, a take on
 the Basic recorded with no dropped frames and a longest capture gap of 5 ms;
