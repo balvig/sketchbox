@@ -988,6 +988,36 @@ three lights at a quarter brightness is about 4 mA. 77 tests. Flashed to
 the Fire; NOT yet seen by anyone, so whether the lights light, which
 colour is which, and how bright they are is for Jens to say.
 
+Jens saw the lamp working the same day ("awesome!!").
+
+Negative gain, looked up for Jens (20 Nov 2026: "can we do negative
+gain? i have a modular synth that's really hot"). Nothing changed yet.
+From the ES8388 datasheet (rev 5.0, July 2018) and its user guide (2011),
+read as text this time, not from memory:
+- The input amplifier we set (ADC control 1) goes from 0 to +24 dB in 3 dB
+  steps. There is no setting below 0.
+- Full scale at the codec's pin is AVDD/3.3 Vrms, so 1 Vrms; its input
+  impedance is 20 k. With the module's 22 k in series that puts full scale
+  at the jack at about 2.1 Vrms, plus or minus 3 V. A modular's usual plus
+  or minus 5 V is about 4.5 dB over that. (The module's 22 k also limits
+  what such a signal can push into the pin to a fraction of a milliamp.)
+- The digital volume after the converter (ADC control 8 and 9) goes down
+  to -96 dB, but cannot undo clipping that happened before it.
+- The automatic level control, which we switch off, moves "the PGA gain"
+  between a least and a most that can be set: least -12 to +30 dB, most
+  -6.5 to +35.5 dB. Held between -12 and -6.5 dB it would be a pad of 6.5
+  dB with a limiter taking up to 5.5 dB more. NOT known: whether that
+  gain really acts ahead of the converter (the documents call it the PGA
+  and speak of preventing clipping, but do not say so outright), and
+  whether the pin itself clips first, which by my estimate it would from
+  about plus or minus 4.5 V at the jack. Untried.
+A way to test without a synth: the right channel's loop from the
+headphone output to input 2 has about no loss, so a full-scale tone at
+full volume overloads the input by 4.5 dB. That tone is very loud in
+headphones: only with them unplugged, and only after telling Jens.
+Jens's choice (20 Nov 2026): "I'll turn down the synth". So no step
+below 0 dB is being built and the test above was not run.
+
 Next, in order: more comments from Jens on the screens, if any. On the Fire, repeat the upload test alone
 and during a take. Since the audio driver's buffers were shrunk, a take on
 the Basic recorded with no dropped frames and a longest capture gap of 5 ms;
