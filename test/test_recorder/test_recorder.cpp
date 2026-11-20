@@ -675,10 +675,23 @@ void test_rows_a_last_row_counts_those_not_listed() {
   TEST_ASSERT_EQUAL_INT(file_rows::kOlder, file_rows::at(g, 202).kind);
 }
 
-void test_rows_the_mark_starts_on_the_top_row() {
-  TEST_ASSERT_EQUAL_INT(0, file_rows::firstMark({2, 3, 0}));
-  TEST_ASSERT_EQUAL_INT(0, file_rows::firstMark({0, 3, 0}));
+void test_rows_the_mark_starts_on_the_first_recording() {
+  TEST_ASSERT_EQUAL_INT(1, file_rows::firstMark({2, 3, 0}));  // under the top heading
+  TEST_ASSERT_EQUAL_INT(1, file_rows::firstMark({0, 3, 0}));
   TEST_ASSERT_EQUAL_INT(-1, file_rows::firstMark({0, 0, 0}));
+}
+
+// Rows of {2, 3, 1}: 0 heading, 1 2 waiting, 3 heading, 4 5 6 uploaded, 7 older.
+void test_rows_a_marked_heading_lights_its_group_and_nothing_else() {
+  Groups g = {2, 3, 1};
+  bool waiting[] = {false, true, true, false, false, false, false, false};
+  bool uploaded[] = {false, false, false, false, true, true, true, false};
+  for (int row = 0; row < 8; ++row) {
+    TEST_ASSERT_EQUAL_INT(waiting[row], file_rows::lit(g, 0, row));
+    TEST_ASSERT_EQUAL_INT(uploaded[row], file_rows::lit(g, 3, row));
+    TEST_ASSERT_FALSE(file_rows::lit(g, 1, row));   // the mark on a recording lights no other
+    TEST_ASSERT_FALSE(file_rows::lit(g, -1, row));  // nor out of the list
+  }
 }
 
 void test_rows_the_mark_stops_on_headings_and_recordings_alike() {
@@ -939,7 +952,8 @@ int main() {
   RUN_TEST(test_rows_two_groups_each_under_its_heading);
   RUN_TEST(test_rows_an_empty_group_has_no_heading);
   RUN_TEST(test_rows_a_last_row_counts_those_not_listed);
-  RUN_TEST(test_rows_the_mark_starts_on_the_top_row);
+  RUN_TEST(test_rows_the_mark_starts_on_the_first_recording);
+  RUN_TEST(test_rows_a_marked_heading_lights_its_group_and_nothing_else);
   RUN_TEST(test_rows_the_mark_stops_on_headings_and_recordings_alike);
   RUN_TEST(test_rows_the_mark_skips_the_row_for_those_not_listed);
   RUN_TEST(test_rows_the_mark_stays_when_the_list_is_empty);

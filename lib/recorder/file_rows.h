@@ -7,8 +7,9 @@
 // last row says how many more.
 //
 // The mark can sit on a recording and on a heading: acting on a heading acts
-// on its group (it deletes them from the card). Only the row for those not
-// listed is passed over.
+// on its group (it deletes them from the card), so with the mark on a
+// heading the recordings of its group are lit too. Only the row for those
+// not listed is passed over.
 #pragma once
 
 namespace file_rows {
@@ -49,9 +50,25 @@ inline Row at(const Groups& g, int row) {
 
 inline bool canMark(Kind kind) { return kind == kSketch || kind == kWaitingHeading || kind == kUploadedHeading; }
 
-// Where the mark starts on going into the list: the top row. -1 if the list
-// is empty.
-inline int firstMark(const Groups& g) { return count(g) > 0 ? 0 : -1; }
+// Where the mark starts on going into the list: the first recording, under
+// the top heading. -1 if there is none.
+inline int firstMark(const Groups& g) {
+  int rows = count(g);
+  for (int row = 0; row < rows; ++row) {
+    if (at(g, row).kind == kSketch) return row;
+  }
+  return -1;
+}
+
+// With the mark on a heading its whole group is meant: is `row` a recording
+// of the group whose heading is marked?
+inline bool lit(const Groups& g, int marked, int row) {
+  Row heading = at(g, marked), other = at(g, row);
+  if (other.kind != kSketch) return false;
+  if (heading.kind == kWaitingHeading) return !other.uploaded;
+  if (heading.kind == kUploadedHeading) return other.uploaded;
+  return false;
+}
 
 // The next row the mark can sit on, up (-1) or down (+1), round at the ends.
 inline int step(const Groups& g, int marked, int direction) {

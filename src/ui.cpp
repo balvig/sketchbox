@@ -787,6 +787,9 @@ void drawFileRow(int line, int index) {
   lcd.fillRect(0, y, 320, 24, kBlack);
   file_rows::Row row = file_rows::at(groups, index);
   bool here = browsing && index == marked;
+  // With the mark on a heading, the recordings under it are meant too: they
+  // are as bright as a marked row, without its bar.
+  bool lit = browsing && file_rows::lit(groups, marked, index);
   if (here) lcd.fillRect(0, y + 2, 3, 20, accent);
   switch (row.kind) {
     // A heading says what can be done with its group: deleting acts on all
@@ -810,8 +813,9 @@ void drawFileRow(int line, int index) {
       const takelist::Take& take = takeOn(row);
       lcd.drawFastHLine(8, y + 23, 304, kFaint);
       snprintf(text, sizeof(text), "SKETCH %03d", take.number);
-      // In the list, the marked row stands out and the others step back.
-      smallText(2, !browsing || here ? kInk : kDim);
+      // White is for what the mark is on, or means: every other row is
+      // grey, in the list and before going into it (Jens, 20 Nov 2026).
+      smallText(2, here || lit ? kInk : kDim);
       lcd.drawString(text, 8, y + 4);
       // Its length. While it is being uploaded, how far that has got: it
       // is left alone then. (Pressing opens the recording's own page, so
@@ -820,7 +824,7 @@ void drawFileRow(int line, int index) {
         drawRowBar(line, sendingProgress);
       } else {
         snprintf(text, sizeof(text), "%u:%02u", (unsigned)(take.seconds / 60), (unsigned)(take.seconds % 60));
-        smallText(2, here ? kInk : kDim, top_right);
+        smallText(2, here || lit ? kInk : kDim, top_right);
         lcd.drawString(text, 312, y + 4);
       }
       break;
@@ -1123,7 +1127,7 @@ void drawFiles(const Recorder& r) {
   }
 
   // When only the mark has moved, only the two rows it left and reached are
-  // drawn again.
+  // drawn again, and those of a group whose heading it left or reached.
   static int lastSending = 0, lastProgress = -1;
   bool everything = fresh || lastVersion != takelist::version() || lastFirst != firstRow ||
                     lastBrowsing != browsing || lastSending != sendingNow;
@@ -1143,7 +1147,8 @@ void drawFiles(const Recorder& r) {
   lastBrowsing = browsing;
   for (int line = 0; line < kRows; ++line) {
     int index = firstRow + line;
-    if (everything || index == marked || index == was) drawFileRow(line, index);
+    bool relit = file_rows::lit(groups, marked, index) != file_rows::lit(groups, was, index);
+    if (everything || index == marked || index == was || relit) drawFileRow(line, index);
   }
 }
 
@@ -1311,7 +1316,7 @@ Action press(int button, bool held) {
         fresh = true;
         return kStopPlaying;
       }
-      // A press goes into the list, onto its top row; in it, holding comes
+      // A press goes into the list, onto its first recording; in it, holding comes
       // back out, and a press acts on what is marked: on a heading it asks
       // about deleting its whole group, on a recording it opens that
       // recording's page. (Not while the card is being read again: the list
