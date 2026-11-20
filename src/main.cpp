@@ -826,12 +826,10 @@ void clearStep() {
     return;
   }
   // None left, or one that would not go (and would be found again for ever).
+  // (Only a failure is said on TAPE: that it worked shows on FILES. Jens,
+  // 20 Nov 2026.)
   clearing = false;
-  if (path[0]) {
-    say(ui::kProblem, "Could not delete");
-  } else {
-    say(ui::kCleared, "%d deleted", cleared);
-  }
+  if (path[0]) say(ui::kProblem, "Could not delete");
   Serial.printf("card: %d %s recordings deleted%s\n", cleared, clearingWaiting ? "waiting" : "uploaded",
                 path[0] ? ", then one would not go" : "");
   takelist::refresh();
@@ -938,11 +936,7 @@ void deleteOne(ui::Chosen chosen) {
     }
     if (!inUse) done = SD.remove(path);
   }
-  if (done) {
-    say(ui::kCleared, "%s deleted", shown);
-  } else {
-    say(ui::kProblem, inUse ? "In use: not deleted" : "Could not delete");
-  }
+  if (!done) say(ui::kProblem, inUse ? "In use: not deleted" : "Could not delete");
   Serial.printf("card: recording %d %s\n", chosen.number, done ? "deleted" : inUse ? "in use, not deleted" : "not deleted");
   takelist::refresh();
 }

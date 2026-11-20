@@ -186,20 +186,12 @@ void act(ui::Action action) {
   static int gainBefore = 0, volumeBefore = 0;
   switch (action) {
     case ui::kClearUploaded:
-    case ui::kClearWaiting: {
-      static char words[27];
-      int deleted = 0;
+    case ui::kClearWaiting:
       for (int i = 0; i < takelist::total(); ++i) {
-        if ((takelist::at(i).sent != 0) == (action == ui::kClearUploaded)) {
-          gone.push_back(takelist::at(i).number);
-          ++deleted;
-        }
+        if ((takelist::at(i).sent != 0) == (action == ui::kClearUploaded)) gone.push_back(takelist::at(i).number);
       }
       ++listVersion;
-      snprintf(words, sizeof(words), "%d deleted", deleted);
-      say(ui::kCleared, words);
       break;
-    }
     case ui::kPlay:
       playingNumber = ui::chosen().number;
       playingSince = clockMs;
@@ -211,14 +203,10 @@ void act(ui::Action action) {
     case ui::kStopPlaying:
       playingNumber = 0;
       break;
-    case ui::kDeleteOne: {
-      static char words[27];
+    case ui::kDeleteOne:
       gone.push_back(ui::chosen().number);
       ++listVersion;
-      snprintf(words, sizeof(words), "sketch%03d deleted", ui::chosen().number);
-      say(ui::kCleared, words);
       break;
-    }
     case ui::kArm:
       // With a card that cannot be read, the press brings the question back.
       if (recorder.cardUnreadable) {
@@ -316,6 +304,7 @@ const Scene kScenes[] = {
     {"setup-volume-picked", nullptr, "cbccccbaa"},
     {"setup-colour-picked", nullptr, "cbcccccbc"},
     {"setup-reconnecting", [] { wifi = kReconnecting; }, "c"},
+    {"setup-problem", [] { say(ui::kProblem, "No reply from Dropbox"); }, "c"},
     {"setup-unlinked", [] { linked = false; syncStatus = ""; }, "c"},
     {"setup-sending", [] { percent = 0; syncStatus = "Upload 43%  262 KB/s"; }, "c"},
     {"code-change-wifi", nullptr, "cbb"},
@@ -327,6 +316,7 @@ const Scene kScenes[] = {
     {"files", nullptr, "a"},
     {"files-in-list", nullptr, "ab"},
     {"files-on-sketch", nullptr, "abc"},
+    {"files-problem", [] { say(ui::kProblem, "In use: not deleted"); }, "ab"},
     {"files-on-not-uploaded", nullptr, "aba"},
     {"files-on-uploaded", nullptr, "abcc"},
     {"files-sketch", nullptr, "abcb"},
@@ -360,7 +350,6 @@ const Scene kScenes[] = {
     {"files-clearing-10-to-9", [] { takes = 12; recorder.clearing = true; }, "ak"},
     {"files-clearing-2-to-1", [] { takes = 4; recorder.clearing = true; }, "ak"},
     {"files-clearing-waiting", [] { recorder.clearing = true; recorder.clearingWaiting = true; recorder.cleared = 1; }, "a"},
-    {"tape-cleared", [] { say(ui::kCleared, "9 deleted"); }, ""},
     // A card that cannot be read is put in: the question comes up by itself.
     {"card-question", nullptr, "q"},
     {"card-question-over-files", nullptr, "aq"},

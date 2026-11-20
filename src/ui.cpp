@@ -402,6 +402,32 @@ void paintNotice(lgfx::LGFXBase& to, int x, int y, int kind, const char* words, 
   }
 }
 
+// A problem is said on whatever screen is showing (Jens, 20 Nov 2026): on
+// TAPE in the notice line, with everything else that happens; on the other
+// screens here, in the top bar between the screen's name and the icons, for
+// as long as the notice lasts.
+constexpr int kTroubleX = 52, kTroubleW = 184;
+
+void drawTrouble(const Recorder& r, bool all) {
+  static char last[32] = "";
+  static int lastScreen = -1;
+  char now[sizeof(last)] = "";
+  if (screen != kTape && r.noticeKind == kProblem && r.notice) {
+    snprintf(now, sizeof(now), "%s", r.notice);
+    for (char* at = now; *at; ++at) *at = toupper(*at);
+  }
+  // (The screen's name is drawn over this place when the screen changes.)
+  if (!all && screen == lastScreen && strcmp(now, last) == 0) return;
+  bool wasThere = last[0] != 0;
+  lastScreen = screen;
+  strcpy(last, now);
+  if (wasThere || all) lcd.fillRect(kTroubleX, 2, kTroubleW, 16, kBlack);
+  if (now[0]) {
+    lcd.fillRect(kTroubleX, 2, kTroubleW, 16, kBlack);
+    paintNotice(lcd, kTroubleX + 2, 5, kProblem, now, 0);
+  }
+}
+
 // A new notice slides up into place. Before that, the one that is there
 // slides down and away, after it has had time to be read.
 void drawNotice(const Recorder& r, bool all) {
@@ -1419,6 +1445,7 @@ void draw(const Recorder& recorder) {
   takelist::service(screen == kFiles);
   if (fresh) lcd.fillRect(0, kTopLine + 1, 320, kBottomLine - kTopLine - 1, kBlack);
   drawTop(!started);
+  drawTrouble(recorder, !started);
   started = true;
   if (over) {
     drawCardQuestion(recorder.formatting);

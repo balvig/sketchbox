@@ -242,7 +242,11 @@ strip on TAPE (3 KB).
 Three screens, TAPE, SETUP and FILES; left and right change screen, the
 middle button acts on the screen. A top bar shows the screen's name, then
 Dropbox, Wi-Fi and battery (struck through when there is a problem; the
-battery green while charging). A bottom bar says what the buttons do. Its
+battery green while charging). A problem is said on whatever screen is
+showing: on TAPE in its notice line, on SETUP and FILES in the top bar
+after the screen's name, in red with the warning sign, for as long as the
+notice lasts (the top bar as the place is my choice). A delete that worked
+has no notice. A bottom bar says what the buttons do. Its
 middle label has a border inside a menu or list, meaning "hold to get out",
 and is a filled box one level further in.
 
@@ -382,6 +386,8 @@ On the Fire, the device as used:
   on the first recording, a marked heading lighting its group, grey rows
   before going in. Also the bar for the recording being uploaded, and the
   heading NOT UPLOADED (my word, where it said WAITING).
+- A problem showing in the top bar on SETUP and FILES: seen in the
+  simulator only, never with a real failure.
 - Whether the jack arrows on TAPE line up with the real jacks.
 - The lamp's brightness (25 of 100) is a guess nobody has commented on.
 

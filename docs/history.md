@@ -1396,3 +1396,26 @@ white only ever means marked or meant. That reading of his words is mine;
 he has not said it was right. Scene `files-on-not-uploaded` is new and the
 other files scenes' presses were shifted by one. 86 tests. Seen in the
 simulator; flashed to the Fire, not yet looked at there.
+
+No notice for a delete that worked (20 Nov 2026, Jens: "no reason for the
+'17 deleted' status message", "the one that shows up on the tape I mean").
+Deleting a group or one recording says nothing on TAPE any more; that it
+worked shows on FILES. Only a failure is still said ("Could not delete",
+"In use: not deleted"). He named the group's message; taking the single
+recording's "SKETCH010 DELETED" away with it was my reading. The scene
+`tape-cleared` is gone. The tick notice is still used for "Card
+formatted".
+
+Problems on the screen you are looking at (20 Nov 2026, Jens, straight
+after the above: "shouldn't the messages show up on the screen you're
+looking at? (eg the delete screen?)", "if there's a problem, that is").
+Until now every notice was on TAPE only, so "Could not delete" or "In use:
+not deleted" was never seen from FILES. Now a notice of the problem kind
+is also drawn on SETUP and FILES, in the top bar between the screen's name
+and the icons: the red warning sign and the words in red capitals, for as
+long as the notice lasts (`drawTrouble` in ui.cpp). The top bar was my
+pick, because it is on every screen and nothing has to move for it; Jens
+was shown the pictures (`files-problem`, `setup-problem`) and has not yet
+said. Other kinds of notice (saved, uploaded) stay on TAPE only. An upload
+that fails says so every 30 s, so offline with recordings waiting the red
+line comes and goes on these screens too.

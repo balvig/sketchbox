@@ -43,7 +43,7 @@ enum Notice {
   kSkipped,    // a take was too short to keep
   kRecovered,  // a take cut off by switching off was put right
   kProblem,    // something went wrong
-  kCleared,    // the uploaded recordings were deleted from the card
+  kCleared,    // something on the card was put right: it was formatted
 };
 
 // What the recorder is doing, as the screens show it.
