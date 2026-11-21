@@ -330,9 +330,15 @@ void captureTask(void*) {
     } else if (current == kRecording) {
       keep(keptBlock);
       uint32_t soFar = keptFrames.load();
-      if (loudest >= loudLevel.load()) {
+      // Two levels, as SoX has them: the one that starts a take (set on
+      // SETUP) says how much of this one was loud, which decides whether it
+      // is kept; the one for silence (config.h) says where the sound last
+      // was, and so when the take ends and where it is cut off.
+      int startLevel = loudLevel.load();
+      int quietLevel = loud_steps::quiet(startLevel, loud_steps::level(config::kQuietPercent));
+      if (loudest >= startLevel) loudFrames += kBlockFrames;
+      if (loudest >= quietLevel) {
         lastLoudFrame.store(soFar);
-        loudFrames += kBlockFrames;
       } else if (take_rules::ended(soFar, lastLoudFrame.load(), kSilenceFrames)) {
         phase.compare_exchange_strong(current, kFinishing);
       }

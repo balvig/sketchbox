@@ -23,14 +23,22 @@ constexpr char kDropboxAppKey[] = "itcb22kycicimai";
 // the device's SETUP screen (which then remembers it). 4 % is about -28 dB.
 // (The Pi version uses 3 %; Jens asked for a little more here, 18 Nov 2026.)
 constexpr int kLoudPercent = 4;
-// This much quiet ends a take.
+// While a take is being recorded, anything below this counts as silence, in
+// percent of full scale. Separate from the level that starts a take, as in
+// SoX, which is given the two apart (both 3 % in the Pi version): raising
+// the start level on SETUP does not make takes end sooner. (If the start
+// level is set lower than this, that lower level is silence too.)
+constexpr int kQuietPercent = 3;
+// This much silence ends a take.
 constexpr uint32_t kSilenceMs = 3000;
 // Quiet left at the end of the file after the last sound.
 constexpr uint32_t kTailMs = 500;
 // A take needs this much sound in it, counting only the loud parts, so a few
 // clicks or bumps with quiet in between do not add up to one. The Pi version
-// uses 100; Jens chose 500 for this one (17 Nov 2026).
-constexpr uint32_t kShortestMs = 500;
+// uses 100; Jens chose 500 for this one (17 Nov 2026), and is trying 200
+// (21 Nov 2026). With PSRAM it is also how long a sound must have been loud
+// before the take starts (see kWaitBeforeStarting below).
+constexpr uint32_t kShortestMs = 200;
 // Audio kept from just before the sound started, so its attack is not cut.
 constexpr uint32_t kLeadMs = 23;
 // With enough memory (PSRAM, so the Fire but not the Basic), wait until there

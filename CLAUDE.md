@@ -114,7 +114,7 @@ PlatformIO, Arduino framework, platform pinned as in m5drums (its CLAUDE.md
 has why, and the install notes).
 
 - `pio run -e fire -t upload` (about 20 s) or `pio run -e basic -t upload`.
-- `pio test -e native`: 89 tests on the computer, no device.
+- `pio test -e native`: 90 tests on the computer, no device.
 - `pio run -e sim`: the simulator, and all its pictures again.
 - Logs: `pio device monitor`. Opening the port restarts the device. To read
   it without a restart, open it with pyserial leaving DTR and RTS alone
@@ -148,11 +148,16 @@ Settings are in `include/config.h`. What the device remembers is in NVS:
 - It starts armed. At start-up it waits until the input has been quiet for
   0.5 s (3 s at most), so the codec's switch-on thump starts nothing; the
   remembered gain is applied only after that, and the wait runs again.
-- While listening, the next take's file is already open. A take starts when
-  a block peaks above the threshold (either channel, in stereo), ends after
-  3 s below it, and is cut off 0.5 s after the last sound. It is kept if it
-  holds at least 0.5 s of loud blocks in total; otherwise it is deleted.
-- With PSRAM the take only starts once that 0.5 s of loud audio has been
+- While listening, the next take's file is already open. There are two
+  levels, as in the Pi version's SoX command (`silence 1 0.1 3% 1 3.0
+  3%`). A take starts when a block peaks above the threshold (set on
+  SETUP; either channel, in stereo). It ends after 3 s of silence, which is
+  anything below `kQuietPercent` in config.h (3 %, or the threshold if
+  that is lower), and is cut off 0.5 s after the last sound above that.
+  It is kept if it holds at least 0.2 s of blocks above the threshold in
+  total (`kShortestMs`; 0.5 until 21 Nov, 0.2 is Jens trying it out);
+  otherwise it is deleted.
+- With PSRAM the take only starts once that 0.2 s of loud audio has been
   heard; the audio since the sound began is held back (3.5 s of room) and
   goes at the start. Without, it starts on the first loud block and is
   thrown away afterwards if too short. Both keep the same takes. The rules
@@ -402,6 +407,8 @@ On the Fire, the device as used:
   heading NOT UPLOADED (my word, where it said WAITING).
 - A problem showing in the top bar on SETUP and FILES: seen in the
   simulator only, never with a real failure.
+- Silence with a level of its own, and 0.2 s before a take starts (both
+  21 Nov): flashed to the Fire, no take recorded with either yet.
 - Whether the jack chevrons on TAPE line up with the real jacks, and
   whether they are too faint on the real panel (one pixel thin).
 - The lamp's brightness (25 of 100) is a guess nobody has commented on.

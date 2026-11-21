@@ -886,6 +886,15 @@ void test_threshold_remembered_value_becomes_one_of_the_choices() {
   TEST_ASSERT_EQUAL_INT(12, loud_steps::valid(100));
 }
 
+// Once a take is running, silence has a level of its own (config.h).
+void test_silence_has_its_own_level_but_never_above_the_one_that_starts_a_take() {
+  int quiet = loud_steps::level(3);
+  TEST_ASSERT_EQUAL_INT(quiet, loud_steps::quiet(loud_steps::level(12), quiet));  // start raised: silence stays
+  TEST_ASSERT_EQUAL_INT(quiet, loud_steps::quiet(loud_steps::level(4), quiet));
+  TEST_ASSERT_EQUAL_INT(quiet, loud_steps::quiet(loud_steps::level(3), quiet));
+  TEST_ASSERT_EQUAL_INT(loud_steps::level(2), loud_steps::quiet(loud_steps::level(2), quiet));  // start below it
+}
+
 void test_threshold_level_is_that_percent_of_full_scale() {
   TEST_ASSERT_EQUAL_INT(1310, loud_steps::level(4));
   TEST_ASSERT_EQUAL_INT(655, loud_steps::level(2));
@@ -1029,6 +1038,7 @@ int main() {
   RUN_TEST(test_threshold_stops_at_the_ends);
   RUN_TEST(test_threshold_remembered_value_becomes_one_of_the_choices);
   RUN_TEST(test_threshold_level_is_that_percent_of_full_scale);
+  RUN_TEST(test_silence_has_its_own_level_but_never_above_the_one_that_starts_a_take);
   RUN_TEST(test_volume_goes_from_the_loudest_down_in_steps_of_3_dB);
   RUN_TEST(test_volume_stops_at_the_ends_and_mends_a_wrong_value);
   RUN_TEST(test_volume_survives_the_librarys_rounding);

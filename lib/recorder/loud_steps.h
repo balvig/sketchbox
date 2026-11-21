@@ -31,4 +31,8 @@ inline int step(int percent, int direction) {
   return kSteps[at];
 }
 
+// What counts as silence once a take is being recorded: its own level, apart
+// from the one that starts a take, but never above that one.
+inline int quiet(int startLevel, int quietLevel) { return quietLevel < startLevel ? quietLevel : startLevel; }
+
 }  // namespace loud_steps

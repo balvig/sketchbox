@@ -1474,3 +1474,32 @@ thing changed after the mock-up, mine: with the TAPE meter's range (-60
 dB to full scale) nearly all music would have filled the strip top to
 bottom, so its floor is -36 dB; a guess. Seen in the simulator, whose
 level is made up; flashed to the Fire, not yet seen or heard there.
+
+Silence gets its own level (21 Nov 2026, Jens asked whether recording
+stops when the sound drops below the threshold, then: "I think the
+threshold is more for when to start recording, the opposite is more like
+stop when there is x seconds of silence. Compare with the sox
+implementation in the original sketchbox"). Compared: the Pi version runs
+`sox ... silence 1 0.1 3% 1 3.0 3%` (recorder/src/audio_recorder.rb): it
+starts after 0.1 s above 3 % and stops after 3.0 s below 3 %. So SoX's
+silence is also "below a level", but the two levels are given apart, and
+on the Pi neither can be changed on the device. Here there was one level
+for both, and it is the THRESHOLD on SETUP (2 to 12 %): turning it up to
+keep noise from starting takes also made a take end as soon as the music
+stayed under that for 3 s. Now `config::kQuietPercent` (3, the Pi's) is
+what counts as silence during a take, for ending it and for where it is
+cut off; THRESHOLD only starts takes and counts the loud audio a take
+needs to be kept. If THRESHOLD is below 3 %, silence is that lower level.
+The 3 % is the Pi's figure, not something Jens picked. 90 tests (the
+change itself is in the capture task, which the tests do not reach; one
+test covers which level counts as silence). Built for both cores; NOT
+flashed: the Fire was off USB when it was ready.
+
+0.2 s before a take starts (21 Nov 2026, Jens asked "how long before it
+starts recording", was told 0.5 s of loud sound on the Fire, and said
+"let's try 0.2"). `kShortestMs` is 200. It is one setting with two jobs:
+how much loud sound must have been heard before the take starts (with
+PSRAM), and how much a take must hold to be kept. So clicks and bumps
+between 0.2 and 0.5 s long now make takes, which they did not before.
+Flashed to the Fire together with the silence level above, which had
+waited for the Fire to be back on USB. No take recorded with either yet.
