@@ -143,9 +143,12 @@ constexpr size_t kPlayChunkFrames = 512;  // read from the file at a time
 ByteRing playRing;                        // put in by the main loop, taken out by the capture task
 std::atomic<bool> playOn{false};
 std::atomic<uint32_t> playedFrames{0};    // how much the capture task has played
+std::atomic<int> playPeak{0};             // and the loudest of it since last asked, on the 16-bit scale
 File playFile;
 int playNumber = 0;          // the recording being played, 0 if none
 uint32_t playFileLeft = 0;   // bytes of its audio not yet read
+uint32_t playDataBytes = 0;  // bytes of its audio in all
+bool playReopen = false;     // its file was let go of (see aboutToMove): open it again and carry on
 uint32_t playFrames = 0;     // its length, in frames as played
 PlayConverter playConvert;   // (lib/recorder, which has tests)
 uint8_t* playRaw = nullptr;  // a chunk of the file
@@ -289,6 +292,16 @@ void captureTask(void*) {
       if (playRing.waiting() >= blockBytes) {
         playRing.take(playBlock, blockBytes);
         playedFrames += kBlockFrames;
+        // How loud it is, for the strip on the recording's page.
+        int loudestPlayed = 0;
+        if (bits == 24) {
+          const int32_t* samples = (const int32_t*)playBlock;
+          for (size_t i = 0; i < kBlockFrames * 2; ++i) loudestPlayed = max(loudestPlayed, (int)abs(samples[i] >> 16));
+        } else {
+          const int16_t* samples = (const int16_t*)playBlock;
+          for (size_t i = 0; i < kBlockFrames * 2; ++i) loudestPlayed = max(loudestPlayed, abs((int)samples[i]));
+        }
+        raise(playPeak, loudestPlayed);
       } else {
         memset(playBlock, 0, blockBytes);
       }
@@ -841,15 +854,48 @@ void stopPlaying() {
   playOn.store(false);
   delay(15);  // let the capture task finish the block it is on
   playFile.close();
+  playReopen = false;
   playRing.clear();
   Serial.printf("playing: stopped after %.1f s\n", playedFrames.load() / (float)kSampleRate);
   playNumber = 0;
+}
+
+// A recording's file, opened for reading: in the folder it is said to be in,
+// or else the other one (an upload may have moved it since). `path` is where
+// it was looked for last.
+File openRecording(int number, bool uploaded, char* path, size_t size) {
+  char name[16];
+  take_name::make(name, sizeof(name), number);
+  for (int attempt = 0; attempt < 2; ++attempt) {
+    bool inSent = uploaded != (attempt == 1);
+    snprintf(path, size, inSent ? "/sent/%s" : "/%s", name);
+    if (SD.exists(path)) return SD.open(path, "r");
+  }
+  return File();
+}
+
+// A recording has reached Dropbox and its file is about to be moved to
+// /sent (dropsync calls this). If it is the one being played, let go of it:
+// a file must not be moved while it is open. pumpPlaying opens it again
+// where it then is and carries on from the same place; the audio already in
+// the ring covers the moment.
+void aboutToMove(const char* name) {
+  if (!playNumber || !playFile || take_name::number(name) != playNumber) return;
+  playFile.close();
+  playReopen = true;
+  Serial.printf("playing: %s is being moved, letting go of it for a moment\n", name);
 }
 
 // Reads on from the file being played and puts it in the ring as audio for
 // the codec, for a few milliseconds at most. False if the card will not give
 // it.
 bool pumpPlaying() {
+  if (playReopen) {
+    char path[32];
+    playFile = openRecording(playNumber, true, path, sizeof(path));
+    if (!playFile || !playFile.seek(kHeaderSize + playDataBytes - playFileLeft)) return false;
+    playReopen = false;
+  }
   const size_t fileFrame = playConvert.frameBytes(), playedFrame = blockBytes / kBlockFrames;
   size_t chunk = kPlayChunkFrames;
   while (playConvert.most(chunk) > playOutRoom) chunk /= 2;
@@ -888,15 +934,8 @@ void startPlaying(ui::Chosen chosen) {
   stopPlaying();
   int current = phase.load();
   if (!playOut || !cardReady || current == kRecording || current == kFinishing || clearing) return;
-  // In the folder the list had it in, or the other one (an upload may have
-  // moved it since).
-  char name[16], path[32];
-  take_name::make(name, sizeof(name), chosen.number);
-  for (int attempt = 0; attempt < 2 && !playFile; ++attempt) {
-    bool uploaded = chosen.uploaded != (attempt == 1);
-    snprintf(path, sizeof(path), uploaded ? "/sent/%s" : "/%s", name);
-    if (SD.exists(path)) playFile = SD.open(path, "r");
-  }
+  char path[32];
+  playFile = openRecording(chosen.number, chosen.uploaded, path, sizeof(path));
   uint8_t header[kHeaderSize] = {};
   wav::Format format = {0, 0, 0, 0};
   size_t got = playFile ? playFile.read(header, kHeaderSize) : 0;
@@ -910,6 +949,7 @@ void startPlaying(ui::Chosen chosen) {
   }
   playConvert.begin(format.sampleRate, format.channels, format.bits, kSampleRate);
   playFileLeft = min(format.dataBytes, (uint32_t)(playFile.size() - kHeaderSize));
+  playDataBytes = playFileLeft;
   playFrames = (uint32_t)((uint64_t)(playFileLeft / playConvert.frameBytes()) * kSampleRate / format.sampleRate);
   playedFrames.store(0);
   playRing.clear();
@@ -1190,7 +1230,7 @@ void setup() {
   // On the main loop's core but above it in priority, so drawing and card
   // writes are interrupted for it. Core 0 is left to Wi-Fi.
   xTaskCreatePinnedToCore(captureTask, "capture", 4096, nullptr, 10, nullptr, 1);
-  dropsync::begin({config::kDropboxAppKey, config::kDeviceName, readyToSend});
+  dropsync::begin({config::kDropboxAppKey, config::kDeviceName, readyToSend, aboutToMove});
 
   // The codec thumps when it is switched on, loudly enough to start a take.
   // Wait until the input has been quiet for half a second (3 s at most, in
@@ -1306,7 +1346,7 @@ void loop() {
   view.playing = playNumber;
   uint32_t played = playedFrames.load();
   view.playSeconds = played / kSampleRate;
-  view.playPermille = playFrames ? (int)min((uint64_t)1000, (uint64_t)played * 1000 / playFrames) : 0;
+  view.playLevel = playPeak.exchange(0);
 #ifdef LEVELS
   static uint32_t levelsAt = 0;
   if (now - levelsAt >= 1000) {

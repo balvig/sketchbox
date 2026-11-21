@@ -114,7 +114,7 @@ PlatformIO, Arduino framework, platform pinned as in m5drums (its CLAUDE.md
 has why, and the install notes).
 
 - `pio run -e fire -t upload` (about 20 s) or `pio run -e basic -t upload`.
-- `pio test -e native`: 86 tests on the computer, no device.
+- `pio test -e native`: 89 tests on the computer, no device.
 - `pio run -e sim`: the simulator, and all its pictures again.
 - Logs: `pio device monitor`. Opening the port restarts the device. To read
   it without a restart, open it with pyserial leaving DTR and RTS alone
@@ -231,7 +231,10 @@ module's headphone jack in place of the monitoring. The main loop reads the
 file a little at a time, converts it to what the codec is being given (any
 of 16 or 24 bits, mono or stereo, any rate; `play_convert.h`) and the
 capture task plays it. Recording comes first (my choice): a take that
-starts ends the playing, and nothing plays during a take.
+starts ends the playing, and nothing plays during a take. A recording can
+be played while it is being uploaded: when the upload ends, dropsync says
+so just before it moves the file to `/sent` (`Settings::moving`), playback
+closes the file (`aboutToMove`) and opens it again where it then is.
 
 ## Screens
 
@@ -292,11 +295,16 @@ FILES
   recordings of its group turn white (without the mark's bar). A press asks
   whether to delete the whole group from the card. NO is the left button,
   YES the right, the middle one puts the question away.
-- A press on a recording opens its page: its name, "0:07 / 2:57" and a
-  bar. Left is DELETE (which asks), right is PLAY, STOP while it plays; the
-  middle button goes back and ends the playing.
-- The recording being uploaded has a bar in place of its length, and a
-  press on it does nothing.
+- A press on a recording opens its page: its name, "0:07 / 2:57" and,
+  while it plays, a strip of bars for how loud it has just been, newest at
+  the right (`lib/recorder/level_strip.h`; a faint dotted line at rest).
+  Left is DELETE (which asks), right is PLAY, STOP while it plays; the
+  middle button goes back and ends the playing. There is no playhead bar:
+  on this page, as in the list, a bar means uploading.
+- The recording being uploaded has a bar in place of its length. Its page
+  opens like any other and it can be played, but DELETE is not offered
+  until the upload is done; the page shows the upload as an arrow and a
+  bar at the right end of the name's row.
 - With no recordings: a small cassette in a dotted outline over NO
   SKETCHES YET; while the card is first read, a plain outline over
   READING...
@@ -375,7 +383,13 @@ On the Fire, the device as used:
 - Monitoring puts each channel in its own ear by measurement; not checked
   by ear with a source on one side only.
 - Playing back: nobody has listened to it. Untried: a real sketch, a long
-  one, playing during an upload, the page on the device.
+  one, the page on the device. The strip of bars has only been seen in the
+  simulator with a made-up level: whether it moves well with real sound
+  (its range, -36 dB to full scale, is a guess), and whether drawing it
+  holds the playing up, is not known. Playing a recording while it uploads, and
+  carrying on when its file is moved at the end, has never been run at
+  all: it builds, and was not tried on the device (that would have put a
+  test file in Jens's Dropbox).
 - VOLUME: not tried by Jens. That the steps are 3 dB is from the datasheet
   as remembered, and whether changing it clicks is not known.
 - Changing the Wi-Fi network without a restart: never tried.
@@ -418,10 +432,17 @@ never read from the log.
 - Whether the Basic stays a Sketchbox. A fair amount of code exists only
   for it (mono, 16 bits, the small buffer, no playback).
 
+## Next
+
+- The built-in speaker for playing recordings back when nothing is in the
+  headphone jack (Jens, 21 Nov 2026: "next up", and it must be possible to
+  switch off). Not started. First to find out: whether the module can
+  tell that something is plugged in (the library has `getHPInsertStatus`,
+  untried, and C9 and a resistor near that circuit are off Jens's module).
+  Other facts gathered are in the history.
+
 ## Parked
 
-- The built-in speaker for playing back when nothing is plugged in (Jens:
-  "let's wait"). Facts gathered are in the history.
 - The Pi version's Dropbox linking could also have the code pasted in,
   which would remove its self-signed certificate step (Jens's idea).
 

@@ -100,6 +100,7 @@ void carryOn() {
   snprintf(sent, sizeof(sent), "%s%s", kSentFolder, outgoingPath);
   if (!SD.exists(kSentFolder)) SD.mkdir(kSentFolder);
   if (SD.exists(sent)) SD.remove(sent);
+  if (settings.moving) settings.moving(outgoingPath + 1);  // nobody may have it open
   if (!SD.rename(outgoingPath, sent)) {
     Serial.printf("%s: sent, but could not be moved to %s; deleted instead\n", outgoingPath + 1,
                   kSentFolder);

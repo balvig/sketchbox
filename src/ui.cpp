@@ -5,6 +5,7 @@
 
 #include "dropsync.h"
 #include "file_rows.h"
+#include "level_strip.h"
 #include "takelist.h"
 
 namespace ui {
@@ -974,27 +975,78 @@ void drawClearHeading(int count, int most, Colour colour, bool ofWaiting, bool a
 }
 
 // One recording's own page: its name, how far the playing has got out of
-// its length, and a bar for the same. Delete is on the left button and play
-// on the right, which says STOP while it plays; the middle button goes back.
-constexpr int kPlayBarX = 16, kPlayBarY = 116, kPlayBarW = 288, kPlayBarH = 11;
+// its length, and a strip of bars for how loud it has just been. Delete is
+// on the left button and play on the right, which says STOP while it plays;
+// the middle button goes back. A bar on this page means uploading, as on the
+// list: an arrow and a bar at the right end of the name's row while the
+// recording is on its way to Dropbox. (Until 21 Nov 2026 a bar under the
+// time was the playhead; Jens wanted that gone, so that the two are not
+// mixed up.)
+constexpr int kStripX = 16, kStripMid = 152, kStripPitch = 4, kStripBarW = 2;
+constexpr uint32_t kStripMs = 80;  // one bar's stretch of time: the strip is 5.8 s long
+constexpr int kPageUploadX = 234, kPageUploadY = 51;
+
+// What is on the screen of the strip, bar by bar (-2: not known), so that
+// only what differs is drawn: where a bar grew, its new ends; where it
+// shrank, black over the old ones.
+void drawStrip(const LevelStrip& strip, int8_t* shown) {
+  lcd.startWrite();
+  for (int i = 0; i < LevelStrip::kBars; ++i) {
+    int now = strip.bars[i], was = shown[i];
+    if (now == was) continue;
+    int x = kStripX + i * kStripPitch;
+    if (was < 0 || now < 0) {
+      // From or to "nothing yet", a faint dot: the whole column again.
+      lcd.fillRect(x, kStripMid - LevelStrip::kTallest, kStripBarW, 2 * LevelStrip::kTallest + 1, kBlack);
+      if (now < 0) {
+        lcd.drawFastHLine(x, kStripMid, kStripBarW, kFaint);
+      } else {
+        lcd.fillRect(x, kStripMid - now, kStripBarW, 2 * now + 1, kInk);
+      }
+    } else if (now > was) {
+      lcd.fillRect(x, kStripMid - now, kStripBarW, now - was, kInk);
+      lcd.fillRect(x, kStripMid + was + 1, kStripBarW, now - was, kInk);
+    } else {
+      lcd.fillRect(x, kStripMid - was, kStripBarW, was - now, kBlack);
+      lcd.fillRect(x, kStripMid + now + 1, kStripBarW, was - now, kBlack);
+    }
+    shown[i] = now;
+  }
+  lcd.endWrite();
+}
 
 void drawSketch(const Recorder& r) {
   static uint32_t lastSeconds = ~0u;
-  static int lastDone = -1;
+  static LevelStrip strip;
+  static int8_t shown[LevelStrip::kBars];
+  static bool wasPlaying = false;
+  static uint32_t pushedAt = 0;
+  static int loudest = 0, lastUpload = -1;
   bool playingThis = r.playing == one.number;
+  // While it is on its way to Dropbox it can be played but not deleted. Once
+  // it is there the card is read again: it is then one of the uploaded ones.
+  bool uploadingThis = r.sending == one.number;
+  static uint32_t listSeen = 0;
+  if (listSeen != takelist::version()) {
+    listSeen = takelist::version();
+    for (int i = 0; i < takelist::count(); ++i) {
+      if (takelist::at(i).number == one.number) one = takelist::at(i);
+    }
+  }
   // (During a take nothing is played: recording comes first.)
   // Two levels in from FILES, so the middle label is the recording's name on
   // a filled box, as a picked row's is on SETUP.
   char text[40];
   snprintf(text, sizeof(text), "SKETCH %03d", one.number);
-  drawBottom(text, fresh, "DELETE", !canPlay ? "" : playingThis ? "STOP" : recordingNow ? "RECORDING" : "PLAY", 2);
+  drawBottom(text, fresh, uploadingThis ? "" : "DELETE", !canPlay ? "" : playingThis ? "STOP" : recordingNow ? "RECORDING" : "PLAY", 2);
   if (fresh) {
     lcd.setFont(&fonts::Font0);
     lcd.setTextSize(3);
     lcd.setTextDatum(top_left);
     lcd.setTextColor(kInk, kBlack);
     lcd.drawString(text, 16, kQuestionTop);
-    lcd.drawRect(kPlayBarX, kPlayBarY, kPlayBarW, kPlayBarH, kDim);
+    memset(shown, -2, sizeof(shown));
+    lastUpload = -1;
   }
   uint32_t at = playingThis ? min(r.playSeconds, (uint32_t)one.seconds) : 0;
   if (fresh || at != lastSeconds) {
@@ -1004,11 +1056,46 @@ void drawSketch(const Recorder& r) {
     smallText(2, accent);
     lcd.drawString(text, 16, kQuestionAsks);
   }
-  int full = kPlayBarW - 4, done = playingThis ? full * constrain(r.playPermille, 0, 1000) / 1000 : 0;
-  if (fresh || done != lastDone) {
-    lastDone = done;
-    lcd.fillRect(kPlayBarX + 2, kPlayBarY + 2, done, kPlayBarH - 4, accent);
-    lcd.fillRect(kPlayBarX + 2 + done, kPlayBarY + 2, full - done, kPlayBarH - 4, kBlack);
+
+  // The strip: empty until it plays, then a bar more every kStripMs, as loud
+  // as the loudest moment in that time.
+  uint32_t now = millis();
+  if (playingThis != wasPlaying) {
+    wasPlaying = playingThis;
+    strip.clear();
+    pushedAt = now;
+    loudest = 0;
+  }
+  if (playingThis) {
+    loudest = max(loudest, r.playLevel);
+    if (now - pushedAt > 10 * kStripMs) pushedAt = now - kStripMs;  // (held up: do not make up for it)
+    while (now - pushedAt >= kStripMs) {
+      strip.push(loudest);
+      loudest = 0;
+      pushedAt += kStripMs;
+    }
+  }
+  drawStrip(strip, shown);
+
+  // The upload, if this is the recording on its way.
+  int upload = uploadingThis ? constrain(sendingProgress, 0, 100) : -1;
+  if (upload != lastUpload) {
+    if (upload < 0) {
+      lcd.fillRect(kPageUploadX, kPageUploadY, 78, 9, kBlack);
+    } else {
+      if (lastUpload < 0) {
+        for (int row = 0; row < 7; ++row) {
+          for (int col = 0; col < 9; ++col) {
+            if (kArrowUp[row][col] == '#') lcd.drawPixel(kPageUploadX + col, kPageUploadY + 1 + row, kInk);
+          }
+        }
+        lcd.drawRect(kPageUploadX + 14, kPageUploadY, 64, 9, kDim);
+      }
+      int done = 60 * upload / 100;
+      lcd.fillRect(kPageUploadX + 16, kPageUploadY + 2, done, 5, accent);
+      lcd.fillRect(kPageUploadX + 16 + done, kPageUploadY + 2, 60 - done, 5, kBlack);
+    }
+    lastUpload = upload;
   }
 }
 
@@ -1246,6 +1333,7 @@ Action press(int button, bool held) {
     }
     if (screen == kFiles && sketchOpen) {  // one recording's page: left deletes (after asking), right plays or stops
       if (step < 0) {
+        if (sendingNow == one.number) return kNothing;  // on its way to Dropbox: not now
         confirmClear = 3;
         fresh = true;
         return kStopPlaying;
@@ -1361,8 +1449,8 @@ Action press(int button, bool held) {
         file_rows::Row row = file_rows::at(groups, marked);
         if (row.kind == file_rows::kUploadedHeading) confirmClear = 1;
         if (row.kind == file_rows::kWaitingHeading) confirmClear = 2;
-        // (Not the one being uploaded: it is left alone until that is done.)
-        if (row.kind == file_rows::kSketch && !beingSent(row)) {
+        // (Also the one being uploaded: it can be played, not deleted.)
+        if (row.kind == file_rows::kSketch) {
           one = takeOn(row);
           sketchOpen = true;
         }

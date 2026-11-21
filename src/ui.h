@@ -74,7 +74,7 @@ struct Recorder {
   bool canPlay;          // this device can play recordings back (it needs PSRAM)
   int playing;           // the number of the recording being played back, 0 if none
   uint32_t playSeconds;  // how far into it
-  int playPermille;      // the same, in thousandths of its length
+  int playLevel;         // how loud what is being played is just now: its peak, 0 to 32767
   int volumeDb;          // how loud the headphones are: 0 is the loudest, then -3, -6...
 };
 

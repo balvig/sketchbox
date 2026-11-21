@@ -10,6 +10,7 @@
 #include "held_blocks.h"
 #include "lamp_fade.h"
 #include "play_convert.h"
+#include "level_strip.h"
 #include "loud_steps.h"
 #include "volume_steps.h"
 #include "notices.h"
@@ -918,6 +919,44 @@ void test_volume_survives_the_librarys_rounding() {
   TEST_ASSERT_EQUAL_INT(100, volume_steps::percent(volume_steps::kTop));
 }
 
+// ---- The strip of bars on a recording's page ----
+
+void test_strip_is_empty_until_something_is_played() {
+  LevelStrip strip;
+  for (int i = 0; i < LevelStrip::kBars; ++i) TEST_ASSERT_EQUAL_INT(LevelStrip::kNothing, strip.bars[i]);
+}
+
+void test_strip_puts_the_newest_at_the_right_and_moves_the_rest_left() {
+  LevelStrip strip;
+  strip.push(32767);
+  strip.push(0);
+  strip.push(3277);  // a tenth of full scale, -20 dB: not quite half way up
+  const int last = LevelStrip::kBars - 1;
+  TEST_ASSERT_EQUAL_INT(13, strip.bars[last]);
+  TEST_ASSERT_EQUAL_INT(0, strip.bars[last - 1]);
+  TEST_ASSERT_EQUAL_INT(LevelStrip::kTallest, strip.bars[last - 2]);
+  TEST_ASSERT_EQUAL_INT(LevelStrip::kNothing, strip.bars[last - 3]);
+  // Once it is full the oldest falls off the left end.
+  for (int i = 0; i < LevelStrip::kBars; ++i) strip.push(0);
+  TEST_ASSERT_EQUAL_INT(0, strip.bars[0]);
+  strip.clear();
+  TEST_ASSERT_EQUAL_INT(LevelStrip::kNothing, strip.bars[last]);
+}
+
+void test_strip_bars_grow_with_the_level_and_stay_in_their_room() {
+  TEST_ASSERT_EQUAL_INT(0, LevelStrip::rows(0));
+  TEST_ASSERT_EQUAL_INT(0, LevelStrip::rows(-5));
+  TEST_ASSERT_EQUAL_INT(0, LevelStrip::rows(20));  // below the floor
+  TEST_ASSERT_EQUAL_INT(LevelStrip::kTallest, LevelStrip::rows(32767));
+  TEST_ASSERT_EQUAL_INT(LevelStrip::kTallest, LevelStrip::rows(40000));
+  int before = 0;
+  for (int level = 1; level <= 32767; level += 97) {
+    int rows = LevelStrip::rows(level);
+    TEST_ASSERT_TRUE(rows >= before);
+    before = rows;
+  }
+}
+
 int main() {
   UNITY_BEGIN();
   RUN_TEST(test_ring_gives_back_what_was_put_in);
@@ -993,5 +1032,8 @@ int main() {
   RUN_TEST(test_volume_goes_from_the_loudest_down_in_steps_of_3_dB);
   RUN_TEST(test_volume_stops_at_the_ends_and_mends_a_wrong_value);
   RUN_TEST(test_volume_survives_the_librarys_rounding);
+  RUN_TEST(test_strip_is_empty_until_something_is_played);
+  RUN_TEST(test_strip_puts_the_newest_at_the_right_and_moves_the_rest_left);
+  RUN_TEST(test_strip_bars_grow_with_the_level_and_stay_in_their_room);
   return UNITY_END();
 }

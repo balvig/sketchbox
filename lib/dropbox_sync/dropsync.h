@@ -19,6 +19,10 @@ struct Settings {
   // Says whether a file in the card's top folder is ready to be sent: the
   // right kind of file, complete, and not open for writing.
   bool (*ready)(const char* name, uint32_t size);
+  // Optional. Called just before a file that has been sent is moved to
+  // /sent: a firmware that has that file open (to play it, say) must close
+  // it here, and can open it again in /sent afterwards.
+  void (*moving)(const char* name);
 };
 
 // Call once from setup(), after the card is mounted (or not: it is checked

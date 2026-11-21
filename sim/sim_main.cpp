@@ -83,7 +83,7 @@ void tick(uint32_t ms) {
   if (playingNumber && playedMs >= playingLength * 1000) playingNumber = 0;
   recorder.playing = playingNumber;
   recorder.playSeconds = playingNumber ? playedMs / 1000 : 0;
-  recorder.playPermille = playingNumber ? (int)(playedMs / playingLength) : 0;
+  recorder.playLevel = playingNumber ? (int)(60 + 30000 * wander * wander * (0.6f + 0.4f * sinf(clockMs / 900.0f))) : 0;
   // As on the devices: 24 bits go with stereo (the Fire), 16 with mono.
   recorder.sampleRate = 48000;
   recorder.bits = recorder.stereo ? 24 : 16;
@@ -333,6 +333,8 @@ const Scene kScenes[] = {
     {"files-sending", [] { percent = 0; }, "a"},
     {"files-sending-further", [] { percent = 0; }, "awww"},
     {"files-sending-marked", [] { percent = 0; }, "abc"},
+    {"files-sketch-uploading", [] { percent = 0; }, "abcb"},
+    {"files-sketch-uploading-playing", [] { percent = 0; }, "abcbc"},
     {"files-all-uploaded", [] { allUploaded = true; }, "ab"},
     {"files-hundreds", [] { takes = 340; }, "a"},
     {"files-hundreds-end", [] { takes = 340; }, "abaa"},

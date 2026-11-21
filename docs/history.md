@@ -1428,3 +1428,49 @@ pixels thick, D the thick one with the cassette's outline cut either
 side. I recommended C, expecting B to be faint on the real panel (the
 mark is about half a millimetre wide); he chose B. Same place and size, 4
 wide and 7 high, on the cassette's top and bottom edges (`jackArrow`).
+
+Playing a recording while it uploads (21 Nov 2026, Jens: "it would be
+good if we could play back files being uploaded too"; the day before he
+had asked whether one could, and the answer was no: a press on that row
+did nothing, a rule from before there was any playing). Now a press opens
+its page like any other; PLAY works; the left button offers no DELETE
+while the upload runs (main.cpp would refuse it anyway). The catch was
+the end of the upload, when the file is moved to /sent: a file must not
+be moved while open (the card library's own locking is switched off in
+this build, so nothing would have refused it). So dropsync got a fourth,
+optional setting, `moving`, a function it calls just before the move;
+the recorder's `aboutToMove` closes the file if it is the one playing,
+and `pumpPlaying` opens it again in /sent and seeks to where it was. The
+ring holds two thirds of a second of audio, which should cover the
+moment. The page also takes the recording's entry afresh whenever the
+card has been read again, so that after the move it knows the recording
+is an uploaded one (before, a delete from a page left open across the
+move would have looked in the wrong folder). NONE of this has run on the
+device: trying it means a real upload, which would put a test file in
+Jens's Dropbox. Scenes `files-sketch-uploading` and
+`files-sketch-uploading-playing`.
+
+In the same message he asked for the page to change: the playhead bar to
+go, because a bar should mean uploading, "maybe could instead have a
+visualizer and just the 0:00/4:32 when playing". Mock-ups made
+(`page_mock.py` in the session's scratchpad): 1 a strip of bars for how
+loud it has just been, newest at the right; 2 the meter from TAPE, a bar
+a channel; 3 two reels that turn. The upload in all three: the arrow and
+a 64-pixel bar at the right end of the name's row. Waiting for his pick.
+And: the built-in speaker for playback when nothing is plugged in is
+"next up", with a way to switch it off.
+
+The page with the strip (21 Nov 2026, Jens of the three mock-ups: "1 is
+great"). Built as drawn: the bar under the time is gone; while a
+recording plays, 72 bars two pixels wide show how loud it has just been,
+one bar for each 80 ms, the newest at the right, so the strip is 5.8 s
+long; at rest a faint dotted line. The capture task notes the peak of
+each block it plays (`playPeak`), the main loop hands it to the screen
+(`ui::Recorder::playLevel`), and `lib/recorder/level_strip.h` keeps the
+bars (3 tests, 89 in all). Only the ends of bars that changed are drawn,
+so nothing flickers. `playPermille` is gone. The upload on this page is
+the arrow and a 64-pixel bar at the right end of the name's row. One
+thing changed after the mock-up, mine: with the TAPE meter's range (-60
+dB to full scale) nearly all music would have filled the strip top to
+bottom, so its floor is -36 dB; a guess. Seen in the simulator, whose
+level is made up; flashed to the Fire, not yet seen or heard there.
