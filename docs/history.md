@@ -1503,3 +1503,14 @@ PSRAM), and how much a take must hold to be kept. So clicks and bumps
 between 0.2 and 0.5 s long now make takes, which they did not before.
 Flashed to the Fire together with the silence level above, which had
 waited for the Fire to be back on USB. No take recorded with either yet.
+
+Off on unplugging, again (22 Nov 2026, on main; Jens: "could we try the
+'turn off when unplugged' approach again too? I'd like to live with that
+for a bit"). Bit 2 of the power chip's register 0x01 is cleared again, as
+for a few hours on 20 Nov: taking USB away switches the device off, the
+red button switches it on. The start-up log should read 0x39. This is on
+main, which does not have the dark-start remedy (that is on the branch
+`dark-starts`, with what was measured: the firmware runs but M5.begin does
+not find the display when power has only just arrived). So on main,
+unplugging no longer ends in a dark start, but plugging in while off still
+can, and so, possibly, can switching on with the red button.

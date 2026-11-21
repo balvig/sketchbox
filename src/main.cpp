@@ -1113,14 +1113,13 @@ void setup() {
   // read, so switching off cuts a take in progress short: disarm first.
   M5.In_I2C.bitOff(0x75, 0x01, 0x80, 100000);
   M5.In_I2C.bitOn(0x75, 0x01, 0x20, 100000);
-  // Bit 2 = start the 5 V again by itself after USB is taken away, so that
-  // unplugging restarts the device on battery (the chip cuts the power for
-  // a second whatever this says). Jens wants the restart. Twice on 20 Nov
-  // 2026 the processor did not start when the power came back (dark screen,
-  // the module's light on, battery draining), then it worked every time;
-  // cause not known. For a little while that day this bit was cleared, and
-  // the chip remembers, so it is set here, not just left alone.
-  M5.In_I2C.bitOn(0x75, 0x01, 0x04, 100000);
+  // Bit 2 = start the 5 V again by itself after USB is taken away. Cleared,
+  // so that unplugging switches the device off (the chip cuts the power for
+  // a second either way) and the red button switches it on again: Jens is
+  // living with that for a while (22 Nov 2026). Set, unplugging restarts
+  // the device on battery. The chip remembers the bit, so it is cleared
+  // here, not just left alone.
+  M5.In_I2C.bitOff(0x75, 0x01, 0x04, 100000);
   ui::begin();
   settings.begin("sketchbox");
   loudPercent.store(loud_steps::valid(settings.getInt("loud", config::kLoudPercent)));

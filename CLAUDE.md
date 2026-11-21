@@ -93,14 +93,16 @@ low to stop it crackling. A faint hiss remains (not looked into).
 
 Power: an IP5306 chip (I2C 0x75). Register 0x01 is set at start-up: bit 5
 on and bit 7 off, so one short press of the red button switches on and off
-(as in m5drums); bit 2 on, so the chip starts the 5 V again after USB is
-taken away. It reads 0x3D in the start-up log. The chip keeps its settings
+(as in m5drums); bit 2 off, so the chip does not start the 5 V again after
+USB is taken away (Jens is living with that for a while, 22 Nov 2026; on
+until then). It reads 0x39 in the start-up log. The chip keeps its settings
 while a battery is connected.
 - The red button also resets the processor and cannot be read by the
   firmware.
-- Plugging USB in while running interrupts nothing. Taking USB away cuts
-  the power for about a second (the chip's doing; as far as known no
-  setting removes it), then the device restarts on battery.
+- Plugging USB in while running interrupts nothing. Taking USB away
+  switches the device off, and the red button switches it on again on
+  battery. (The chip cuts the power for about a second on unplugging
+  whatever bit 2 says; with the bit on, the device restarts after it.)
 - Off, only the power chip draws from the battery: 50 uA by a mirrored copy
   of its datasheet, some three months for 110 mAh. Not measured.
 - The battery level is only reported in quarters.
