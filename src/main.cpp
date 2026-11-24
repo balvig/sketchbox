@@ -954,6 +954,21 @@ bool clearing = false;
 bool clearingWaiting = false;  // which: those not yet uploaded, or (false) the uploaded ones in /sent
 int cleared = 0;
 
+// A recording that is to be deleted while it is on its way to Dropbox: the
+// upload is given up, so that it does not get there and the file is free to
+// go (Jens, 24 Nov 2026). `name`: the file's, as on the card. The main loop
+// is told not to say it was uploaded.
+bool gaveUpUpload = false;
+
+void giveUpUpload(const char* name) {
+  char shown[16];
+  take_name::stem(shown, sizeof(shown), name);
+  if (!dropsync::busy() || strcmp(shown, dropsync::fileName()) != 0) return;
+  dropsync::cancel();
+  gaveUpUpload = true;
+  Serial.printf("card: %s was being uploaded, upload given up\n", name);
+}
+
 void clearStep() {
   char path[40] = "";
   File folder = SD.open(clearingWaiting ? "/" : "/sent");
@@ -963,11 +978,10 @@ void clearStep() {
     // Only recordings: anything else someone put there is left alone.
     bool recording = !file.isDirectory() && take_name::number(name) > 0 && strlen(name) < 30;
     if (recording && clearingWaiting) {
-      // Not the file the next take goes into, and not the one on its way to
-      // Dropbox this moment: that one ends up uploaded instead.
-      char shown[16];
-      take_name::stem(shown, sizeof(shown), name);
-      recording = readyToSend(name, file.size()) && !(dropsync::busy() && strcmp(shown, dropsync::fileName()) == 0);
+      // Not the file the next take goes into. The one on its way to Dropbox
+      // this moment goes like the rest: its upload is given up first.
+      recording = readyToSend(name, file.size());
+      if (recording) giveUpUpload(name);
     }
     if (recording) snprintf(path, sizeof(path), clearingWaiting ? "/%s" : "/sent/%s", name);
     file.close();
@@ -1104,15 +1118,16 @@ void startPlaying(ui::Chosen chosen) {
 }
 
 void deleteOne(ui::Chosen chosen) {
-  char name[16], path[32], shown[16] = "";
+  char name[16], path[32];
   bool done = false, inUse = false;
   take_name::make(name, sizeof(name), chosen.number);
   snprintf(path, sizeof(path), chosen.uploaded ? "/sent/%s" : "/%s", name);
   if (SD.exists(path)) {
-    take_name::stem(shown, sizeof(shown), name);
-    // Not the file a take is going into, nor one on its way to Dropbox.
+    // Not the file a take is going into. One on its way to Dropbox goes:
+    // its upload is given up first.
     if (!chosen.uploaded) {
-      inUse = !readyToSend(name, 1000000) || (dropsync::busy() && strcmp(shown, dropsync::fileName()) == 0);
+      inUse = !readyToSend(name, 1000000);
+      if (!inUse) giveUpUpload(name);
     }
     if (!inUse) done = SD.remove(path);
   }
@@ -1460,7 +1475,9 @@ void loop() {
   // A take being sent shows whenever nothing else is waiting to be read.
   notices.background(dropsync::busy() ? ui::kSending : ui::kQuiet, dropsync::fileName());
   if (wasSending && !dropsync::busy()) {
-    if (dropsync::failed()) {
+    if (gaveUpUpload) {
+      // Deleted while it was being uploaded: nothing to say.
+    } else if (dropsync::failed()) {
       say(ui::kProblem, "%s", dropsync::status());
     } else {
       say(ui::kSent, "%s uploaded", dropsync::fileName());
@@ -1468,6 +1485,7 @@ void loop() {
     takelist::refresh();
   }
   wasSending = dropsync::busy();
+  gaveUpUpload = false;
 
   uint32_t now = millis();
   if (now - meterAt >= 40) {

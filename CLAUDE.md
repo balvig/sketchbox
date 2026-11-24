@@ -205,8 +205,11 @@ Settings are in `include/config.h`. What the device remembers is in NVS:
   card with no file system it knows). After NO the lamp says UNREADABLE.
 - Recordings that have reached Dropbox are moved to `/sent`.
 - Deleting from FILES is one file per pass of the main loop, paused during
-  a take. It never touches the file the next take goes into or one that is
-  being uploaded.
+  a take. It never touches the file the next take goes into. A recording
+  that is being uploaded can be deleted, one by itself or with its group:
+  the upload is given up first (`dropsync::cancel`, `giveUpUpload` in
+  main.cpp), so Dropbox keeps nothing of it, unless its last byte had
+  just gone.
 
 ### Wi-Fi and Dropbox
 
@@ -348,8 +351,8 @@ FILES
   middle button goes back and ends the playing. There is no playhead bar:
   on this page, as in the list, a bar means uploading.
 - The recording being uploaded has a bar in place of its length. Its page
-  opens like any other and it can be played, but DELETE is not offered
-  until the upload is done; the page shows the upload as an arrow and a
+  opens like any other and it can be played, and deleted (the question is
+  the same as for any other); the page shows the upload as an arrow and a
   bar at the right end of the name's row.
 - With no recordings: a small cassette in a dotted outline over NO
   SKETCHES YET; while the card is first read, a plain outline over
@@ -465,6 +468,10 @@ On the Fire, the device as used:
   on the first recording, a marked heading lighting its group, grey rows
   before going in. Also the bar for the recording being uploaded, and the
   heading NOT UPLOADED (my word, where it said WAITING).
+- Deleting a recording while it uploads (24 Nov): flashed to the Fire,
+  never run. Not known: that Dropbox really keeps nothing of it, how long
+  the next upload waits for the cancelled one to let go, what happens when
+  it is cancelled while still connecting.
 - A problem showing in the top bar on SETUP and FILES: seen in the
   simulator only, never with a real failure.
 - Silence with a level of its own, and 0.2 s before a take starts (both

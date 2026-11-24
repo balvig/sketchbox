@@ -25,6 +25,7 @@ constexpr uint32_t kStalledMs = 30000;  // the network takes nothing
 StreamBufferHandle_t handover = nullptr;
 TaskHandle_t task = nullptr;
 std::atomic<int> current{kIdle};
+std::atomic<bool> givenUp{false};  // the main loop no longer wants this upload
 std::atomic<uint32_t> sent{0};
 std::atomic<uint32_t> startedMs{0};
 std::atomic<uint32_t> finishedMs{0};
@@ -78,6 +79,9 @@ void sendOne() {
   uint32_t began = millis();
   if (!client.connect(kHost, 443)) return finish(kFailed, "Dropbox not reachable");
   Serial.printf("upload: connected in %u ms\n", (unsigned)(millis() - began));
+  // Given up: leaving here closes the connection, and Dropbox throws away a
+  // file that stops short of the length it was told.
+  if (givenUp.load()) return finish(kCancelled, "Cancelled");
 
   client.printf("POST /2/files/upload HTTP/1.1\r\n"
                 "Host: %s\r\n"
@@ -91,7 +95,12 @@ void sendOne() {
   startedMs.store(millis());
   current.store(kSending);
   while (sent.load() < fileSize) {
-    size_t n = xStreamBufferReceive(handover, chunk, kSendBytes, pdMS_TO_TICKS(kStarvedMs));
+    // (Waited for a little at a time, to notice being given up.)
+    size_t n = 0;
+    for (uint32_t waited = 0; n == 0 && waited < kStarvedMs && !givenUp.load(); waited += 100) {
+      n = xStreamBufferReceive(handover, chunk, kSendBytes, pdMS_TO_TICKS(100));
+    }
+    if (givenUp.load()) return finish(kCancelled, "Cancelled");
     if (n == 0) return finish(kFailed, "Card gave no data");
     // An early reply means Dropbox has refused the upload.
     if (client.available()) return finish(kFailed, "Dropbox said %d", readReply(client));
@@ -111,6 +120,7 @@ void sendOne() {
                       (unsigned)(millis() - writeBegan), (unsigned)w, (int)WiFi.status(), WiFi.RSSI(),
                       (unsigned)ESP.getFreeHeap());
       }
+      if (givenUp.load()) return finish(kCancelled, "Cancelled");
       if (w > 0) {
         done += w;
         lastProgress = millis();
@@ -170,6 +180,7 @@ bool start(const char* name, uint32_t size) {
   startedMs.store(0);
   finishedMs.store(0);
   outcome[0] = 0;
+  givenUp.store(false);
   xStreamBufferReset(handover);
   current.store(kConnecting);
   xTaskNotifyGive(task);
@@ -177,6 +188,10 @@ bool start(const char* name, uint32_t size) {
 }
 
 State state() { return (State)current.load(); }
+
+void cancel() {
+  if (busy()) givenUp.store(true);
+}
 
 size_t room() { return busy() ? xStreamBufferSpacesAvailable(handover) : 0; }
 

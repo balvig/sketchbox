@@ -28,7 +28,9 @@ void loop() {
 ```
 
 `dropsync.h` is the whole interface: also `lookNow()` after finishing a file,
-and `busy()`, `status()`, `hint()` and `address()` for a screen. A fourth
+`cancel()` to give up the upload under way (so that the file can be
+deleted, say), and `busy()`, `status()`, `hint()` and `address()` for a
+screen. A fourth
 setting, `moving`, is optional: a function called just before a sent file is
 moved to `/sent`, for a firmware that may have the file open itself.
 

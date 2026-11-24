@@ -188,6 +188,7 @@ void act(ui::Action action) {
   switch (action) {
     case ui::kClearUploaded:
     case ui::kClearWaiting:
+      if (action == ui::kClearWaiting) percent = -1;  // the one being uploaded goes too, and its upload with it
       for (int i = 0; i < takelist::total(); ++i) {
         if ((takelist::at(i).sent != 0) == (action == ui::kClearUploaded)) gone.push_back(takelist::at(i).number);
       }
@@ -205,6 +206,7 @@ void act(ui::Action action) {
       playingNumber = 0;
       break;
     case ui::kDeleteOne:
+      if (ui::chosen().number == recorder.sending) percent = -1;  // deleting it gives its upload up
       gone.push_back(ui::chosen().number);
       ++listVersion;
       break;
@@ -333,6 +335,8 @@ const Scene kScenes[] = {
     {"files-sending-marked", [] { percent = 0; }, "abc"},
     {"files-sketch-uploading", [] { percent = 0; }, "abcb"},
     {"files-sketch-uploading-playing", [] { percent = 0; }, "abcbc"},
+    {"files-sketch-uploading-delete", [] { percent = 0; }, "abcba"},
+    {"files-sketch-uploading-deleted", [] { percent = 0; }, "abcbac"},
     {"files-all-uploaded", [] { allUploaded = true; }, "ab"},
     {"files-hundreds", [] { takes = 340; }, "a"},
     {"files-hundreds-end", [] { takes = 340; }, "abaa"},

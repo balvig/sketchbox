@@ -127,6 +127,16 @@ void service() {
 
 void lookNow() { lookAt = millis(); }
 
+void cancel() {
+  if (!outgoing) return;
+  uploader::cancel();
+  outgoing.close();
+  percentSent = -1;
+  lastFailed = false;
+  snprintf(line, sizeof(line), "Cancelled %.16s", outgoingPath + 1);
+  lookAt = millis();  // on to the next one, once the uploader has let go
+}
+
 bool busy() { return outgoing; }
 
 const char* status() { return line; }

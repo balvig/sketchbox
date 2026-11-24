@@ -1613,3 +1613,30 @@ so would not switch it on. Builds for both cores. NOT flashed: the Fire
 was off USB. If the noise is also there while the speaker is sounding
 (monitoring on), that is the converter itself, which takes the chip's
 supply as its reference, and this does nothing for it.
+
+Deleting a recording that is being uploaded (24 Nov 2026). Jens: "Should
+we be able to delete files that are uploading? eg it would cancel the
+upload and then delete?"; told why it seemed worth it (on the Fire an
+upload takes longer than the take lasted, and once it is up, deleting from
+the card does not take it out of Dropbox) and asked whether the question
+should read differently for such a recording: "keep it the same and build
+it". So: `dropsync::cancel()` gives up the upload under way, and is all
+the library knows about it (nothing about deleting, so it stays reusable).
+It tells the uploader, closes the file at once and leaves it where it is;
+the network task notices within a tenth of a second while sending (it now
+waits for data 100 ms at a time), or after the connection is made if it
+was still connecting, and drops the connection. Each file is one POST to
+/2/files/upload with its length given, so a connection dropped short of
+that leaves nothing in Dropbox, by how HTTP works; not tried. Too late
+once the last byte has gone. The next file is not started until the
+uploader has let go. In main.cpp `giveUpUpload` calls it when the file
+about to be deleted is the one being sent, from `deleteOne` and from the
+group delete, which used to leave that file behind; and the main loop
+says nothing on TAPE when an upload ends that way (it said "uploaded" for
+any upload that ended without failing). On the recording's page DELETE is
+offered while it uploads, with the same question. Scenes
+`files-sketch-uploading-delete` and `-deleted`. Flashed to the Fire, not
+run there: it would need a real upload cancelled, and a look in Dropbox.
+Seen in the `-deleted` picture, and not new: after the last recording of
+a group is deleted the mark is left on the row that moves up into its
+place, which can be the next group's heading.

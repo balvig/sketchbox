@@ -1023,8 +1023,9 @@ void drawSketch(const Recorder& r) {
   static uint32_t pushedAt = 0;
   static int loudest = 0, lastUpload = -1;
   bool playingThis = r.playing == one.number;
-  // While it is on its way to Dropbox it can be played but not deleted. Once
-  // it is there the card is read again: it is then one of the uploaded ones.
+  // While it is on its way to Dropbox it can be played, and deleted like
+  // any other (that gives the upload up). Once it is there the card is read
+  // again: it is then one of the uploaded ones.
   bool uploadingThis = r.sending == one.number;
   static uint32_t listSeen = 0;
   if (listSeen != takelist::version()) {
@@ -1038,7 +1039,7 @@ void drawSketch(const Recorder& r) {
   // a filled box, as a picked row's is on SETUP.
   char text[40];
   snprintf(text, sizeof(text), "SKETCH %03d", one.number);
-  drawBottom(text, fresh, uploadingThis ? "" : "DELETE", !canPlay ? "" : playingThis ? "STOP" : recordingNow ? "RECORDING" : "PLAY", 2);
+  drawBottom(text, fresh, "DELETE", !canPlay ? "" : playingThis ? "STOP" : recordingNow ? "RECORDING" : "PLAY", 2);
   if (fresh) {
     lcd.setFont(&fonts::Font0);
     lcd.setTextSize(3);
@@ -1335,7 +1336,6 @@ Action press(int button, bool held) {
     }
     if (screen == kFiles && sketchOpen) {  // one recording's page: left deletes (after asking), right plays or stops
       if (step < 0) {
-        if (sendingNow == one.number) return kNothing;  // on its way to Dropbox: not now
         confirmClear = 3;
         fresh = true;
         return kStopPlaying;

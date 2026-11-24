@@ -9,7 +9,7 @@
 
 namespace uploader {
 
-enum State { kIdle, kConnecting, kSending, kDone, kFailed };
+enum State { kIdle, kConnecting, kSending, kDone, kFailed, kCancelled };
 
 // Call once from setup().
 void begin();
@@ -22,8 +22,14 @@ bool configured();
 bool start(const char* name, uint32_t size);
 
 State state();
-// True from start() until the upload has finished or failed.
+// True from start() until the upload has finished, failed or been given up.
 bool busy();
+
+// Gives up the upload under way: the connection is dropped before the whole
+// file has gone, so Dropbox keeps nothing of it. It takes the network task a
+// moment (up to a few seconds while it is still connecting); busy() stays
+// true until then. Too late once the last byte has gone.
+void cancel();
 
 // How many bytes can be handed over right now, and handing them over.
 size_t room();

@@ -38,6 +38,14 @@ void lookNow();
 // True while a file is being sent.
 bool busy();
 
+// Gives up the upload under way, if there is one: Dropbox keeps nothing of
+// the file (unless the last of it had just gone), and the file on the card
+// is let go of at once and stays where it is. A firmware that wants it gone
+// deletes it straight after; left there, it is found and sent again like
+// any other. The `moving` hook is not called. busy() is false afterwards,
+// and the next file is not started until the network has let this one go.
+void cancel();
+
 // One short line (26 letters at most) on the upload under way or how the last
 // one ended; empty before the first.
 const char* status();
