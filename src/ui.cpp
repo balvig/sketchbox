@@ -71,7 +71,6 @@ bool editing = false;  // SETUP: in the settings, where left and right are up an
 int setting = 0;       // SETUP: which item the middle button acts on
 int codeFor = -1;           // SETUP: the row (kWifi or kDropbox) whose code was asked for
 bool adjusting = false;     // SETUP: one item is picked; left and right change it
-int accentBefore = 0;       // SETUP: the colour when the row was picked, for cancelling
 bool showCode = false;      // SETUP: the code to scan has the screen, if there is one
 bool browsing = false;       // FILES: in the list, where left and right move the mark
 int marked = -1;             // FILES: which row is marked (see file_rows.h)
@@ -581,8 +580,8 @@ void drawTape(const Recorder& r) {
 // Dropbox, the input gain, the level that starts a take, how loud the
 // headphones are and the accent colour. In the menu (middle button) one row has a bar beside it; the
 // middle button picks it, the other rows go dim and left and right change
-// its value; holding the middle button instead cancels, and the value goes
-// back. Wi-Fi and Dropbox are not changed on the device but on its web page:
+// its value, which takes effect at once; a press or a hold of the middle
+// button goes back to the menu and the value stays. Wi-Fi and Dropbox are not changed on the device but on its web page:
 // picking either row serves the page and gives the whole screen to a code to
 // scan for it, until the middle button puts it away.
 //
@@ -1377,21 +1376,16 @@ Action press(int button, bool held) {
         dropsync::showPage(false);
         return kNothing;
       }
-      // Holding goes back one level. From a picked item that cancels: its
-      // value goes back to what it was. From the menu it leaves the menu.
+      // Holding goes back one level: from a picked item to the menu, its
+      // value staying as it was set (until 24 Nov 2026 that cancelled the
+      // change; Jens changed his mind), and from the menu out of it.
       if (held) {
-        if (!adjusting) {
+        if (adjusting) {
+          adjusting = false;
+        } else {
           editing = false;
-          return kNothing;
         }
-        adjusting = false;
-        if (accentIndex != accentBefore) {
-          accentIndex = accentBefore;
-          accent = kAccents[accentIndex];
-          rememberAccent();
-          fresh = true;
-        }
-        return kRestore;
+        return kNothing;
       }
       if (!editing) {
         editing = true;
@@ -1412,8 +1406,7 @@ Action press(int button, bool held) {
           return kNothing;
         }
         adjusting = true;
-        accentBefore = accentIndex;
-        return kRemember;
+        return kNothing;
       }
       // A second press settles it; the value has already taken effect.
       adjusting = false;

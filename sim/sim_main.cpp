@@ -183,7 +183,6 @@ namespace sim {
 
 // What the recorder does with what the screens ask for.
 void act(ui::Action action) {
-  static int gainBefore = 0, volumeBefore = 0;
   switch (action) {
     case ui::kClearUploaded:
     case ui::kClearWaiting:
@@ -236,14 +235,6 @@ void act(ui::Action action) {
       break;
     case ui::kVolumeDown:
       recorder.volumeDb = max(recorder.volumeDb - 3, -30);
-      break;
-    case ui::kRemember:
-      gainBefore = recorder.gainDb;
-      volumeBefore = recorder.volumeDb;
-      break;
-    case ui::kRestore:
-      recorder.gainDb = gainBefore;
-      recorder.volumeDb = volumeBefore;
       break;
     default:
       break;

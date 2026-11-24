@@ -24,8 +24,6 @@ enum Action {
   kThresholdDown,
   kVolumeUp,
   kVolumeDown,
-  kRemember,  // a setting is about to be changed: note the gain, threshold and volume
-  kRestore,   // the change was cancelled: put them back as noted
   kClearUploaded,  // delete the uploaded recordings from the card
   kClearWaiting,   // delete those not yet uploaded: they are gone for good
   kDeleteOne,      // delete one recording: chosen() says which

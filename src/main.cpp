@@ -988,7 +988,6 @@ void deleteOne(ui::Chosen chosen) {
 }
 
 void act(ui::Action action) {
-  static int gainBefore = 0, loudBefore = config::kLoudPercent, volumeBefore = volume_steps::kTop;  // for cancelling a change
   switch (action) {
     case ui::kArm:
       // Armed but not listening (no card, or the card failed): the button
@@ -1037,26 +1036,6 @@ void act(ui::Action action) {
       settings.putInt("loud", percent);
       break;
     }
-    case ui::kRemember:
-      gainBefore = gainStep;
-      loudBefore = loudPercent.load();
-      volumeBefore = volumeStep;
-      break;
-    case ui::kRestore:
-      if (gainStep != gainBefore) settings.putInt("gain", gainBefore);
-      gainStep = gainBefore;
-      applyGain();
-      if (loudBefore != loudPercent.load()) {
-        loudPercent.store(loudBefore);
-        loudLevel.store(loud_steps::level(loudBefore));
-        settings.putInt("loud", loudBefore);
-      }
-      if (volumeStep != volumeBefore) {
-        volumeStep = volumeBefore;
-        settings.putInt("volume", volumeStep);
-        applyVolume();
-      }
-      break;
     case ui::kVolumeUp:
     case ui::kVolumeDown: {
       int wanted = volume_steps::step(volumeStep, action == ui::kVolumeUp ? 1 : -1);

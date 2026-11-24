@@ -279,8 +279,8 @@ SETUP
   THRESHOLD, VOLUME, COLOR.
 - The middle button goes into the menu; left and right move the mark; the
   middle button picks the row, the others dim, and left and right change
-  its value. Holding goes back one level, and from a picked row that
-  cancels the change.
+  its value, which takes effect at once. Holding goes back one level;
+  from a picked row that is the same as a press, and the value stays.
 - WI-FI and DROPBOX are not changed on the device: picking either serves
   the web page and gives the whole screen to a code to scan, until the
   middle button puts it away.

@@ -1514,3 +1514,11 @@ main, which does not have the dark-start remedy (that is on the branch
 not find the display when power has only just arrived). So on main,
 unplugging no longer ends in a dark start, but plugging in while off still
 can, and so, possibly, can switching on with the red button.
+
+Holding out of a setting keeps it (24 Nov 2026, Jens: "I've changed my mind
+on longpressing out of a setting resetting it to what it was before").
+Until now, holding the middle button on a picked SETUP row put the gain,
+threshold, volume or colour back to what it was when the row was picked.
+Now it only goes back to the menu, like a press; the value stays as set.
+The remembering and putting back are gone from the code (`kRemember`,
+`kRestore`). A press and a hold now do the same thing on a picked row.
