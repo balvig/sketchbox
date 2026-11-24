@@ -1,7 +1,8 @@
 // Dropbox syncing for a device with an SD card: files that appear in the
 // card's top folder are sent to the linked Dropbox app folder, oldest name
 // first, and then moved to /sent on the card. A failed upload is tried again
-// after 30 s. This header is all a firmware needs; see README.md here.
+// after 30 s, carrying on from where it got to. This header is all a
+// firmware needs; see README.md here.
 //
 // Everything is called from the main loop, which must also be the only user
 // of the SD card (it usually shares its SPI bus with the display). The

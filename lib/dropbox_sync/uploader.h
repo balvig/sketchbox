@@ -19,14 +19,19 @@ bool configured();
 
 // Starts sending `size` bytes to Dropbox as `name`. False if one is already
 // under way or nothing is configured.
+// The file goes in pieces (an upload session), and Dropbox keeps the pieces
+// it has: if the last try at this same file (same name and size) failed part
+// of the way, this one carries on from there. startsAt() says from which
+// byte, 0 for the beginning; feed() must be given the file from that byte.
 bool start(const char* name, uint32_t size);
+uint32_t startsAt();
 
 State state();
 // True from start() until the upload has finished, failed or been given up.
 bool busy();
 
-// Gives up the upload under way: the connection is dropped before the whole
-// file has gone, so Dropbox keeps nothing of it. It takes the network task a
+// Gives up the upload under way: the session is never finished, so the file
+// does not appear in Dropbox, and it is not carried on later. It takes the network task a
 // moment (up to a few seconds while it is still connecting); busy() stays
 // true until then. Too late once the last byte has gone.
 void cancel();

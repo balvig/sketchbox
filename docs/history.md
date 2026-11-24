@@ -1640,3 +1640,48 @@ run there: it would need a real upload cancelled, and a look in Dropbox.
 Seen in the `-deleted` picture, and not new: after the last recording of
 a group is deleted the mark is left on the row that moves up into its
 place, which can be the next group's heading.
+
+Product talk, and two things that came out of it (24 Nov 2026). Jens
+asked what it would take to make this more of a product; the answer is
+not kept here beyond these. He closed the dark start: "the dark-start fix
+was fixed by just turning off when USB is unplugged and that's fine" (the
+branch `dark-starts` with the restart remedy stays unmerged). And while
+listing what a product would need I noticed that recordings are sent with
+/2/files/upload, which Dropbox's performance guide says is for files
+under 150 MB: about 9 minutes of 48 kHz 24-bit stereo. Looked up, not
+tried; no take that long has been made. Jens: "Curious about chunked
+uploads"; explained, not built.
+
+Uploading in pieces (24 Nov 2026, Jens: "ok let's go"). Recordings are no
+longer sent with one /2/files/upload but as an upload session, all inside
+lib/dropbox_sync: `start` with nothing in it gives a session id, one
+`append_v2` carries each 4 MB of the file at its offset, and `finish` with
+nothing in it names the file, which is when it appears in Dropbox. All
+the data is in the appends because whether start and finish may carry
+any could not be settled: the documentation page with the examples would
+not load for the lookup, and the published spec (files.stone) was read
+only in part. From that spec, verbatim: a session's cursor is `session_id`
+and `offset`; a wrong offset is refused with `correct_offset`; sessions
+are valid for 7 days; one request at most 150 MiB. The header names, the
+Content-Type and the reply bodies are from memory of the same API.
+The connection is now kept open from call to call (it was closed after
+each file), which means reading each reply to its end: by its
+Content-Length, or in chunks, and if neither is given the connection is
+made again for the next call. The session's id and how far Dropbox has
+confirmed are remembered in memory for the file, so the retry 30 s after
+a failure carries on from there (`uploader::startsAt`, and dropsync seeks
+the file to it); a refusal that says the session is gone starts the file
+again, and one that says the offset is wrong adopts the offset Dropbox
+gives. Cancelling forgets the session, which leaves nothing in Dropbox.
+`upload_session.h` holds the parts that are plain arithmetic, with 4
+tests (97 in all); the native test build now leaves dropbox_sync out and
+that test includes the header by its path.
+Flashed to the Fire. No recording was waiting on its card, so NOTHING HAS
+BEEN UPLOADED THIS WAY YET: until one has, uploads may not work at all.
+The first one, the same evening: Jens made a take and the log read
+"sketch038.wav: 3.1 s with 0.5 s of sound", "upload: connected in 3807
+ms", "upload sketch038.wav: Sent 0.9 MB at 299 KB/s (896684 of 896684
+bytes, least free memory 80244)". So start, one append and finish were
+all accepted by Dropbox, and on one connection (it connected once for the
+three calls). One piece only; nothing longer has gone yet, and nobody has
+looked in Dropbox for the file.

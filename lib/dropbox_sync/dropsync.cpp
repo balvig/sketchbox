@@ -56,7 +56,17 @@ void startNext() {
   outgoing = SD.open(outgoingPath, FILE_READ);
   if (!outgoing) return;
   outgoingLeft = outgoing.size();
-  uploader::start(outgoingPath + 1, outgoingLeft);
+  if (!uploader::start(outgoingPath + 1, outgoingLeft)) {
+    outgoing.close();
+    return;
+  }
+  // A try that failed part of the way is carried on: Dropbox has the start.
+  uint32_t from = uploader::startsAt();
+  if (from && outgoing.seek(from)) {
+    outgoingLeft -= from;
+  } else if (from) {
+    cancel();
+  }
 }
 
 // Hands the next part of the file to the uploader, a little per call so the

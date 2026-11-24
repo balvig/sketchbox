@@ -119,7 +119,7 @@ PlatformIO, Arduino framework, platform pinned as in m5drums (its CLAUDE.md
 has why, and the install notes).
 
 - `pio run -e fire -t upload` (about 20 s) or `pio run -e basic -t upload`.
-- `pio test -e native`: 93 tests on the computer, no device.
+- `pio test -e native`: 97 tests on the computer, no device.
 - `pio run -e sim`: the simulator, and all its pictures again.
 - Logs: `pio device monitor`. Opening the port restarts the device. To read
   it without a restart, open it with pyserial leaving DTR and RTS alone
@@ -235,8 +235,13 @@ whole interface and its README says what a host firmware must provide.
   hotspot, while not linked, and while its code is on the screen. The web
   server exists only then.
 - Finished recordings are sent automatically, oldest first, then moved to
-  `/sent`. A failure is tried again after 30 s. Dropbox's certificate is
-  checked against two DigiCert roots (`dropbox_ca.h`).
+  `/sent`. Each goes as an upload session (start, an append_v2 for every
+  4 MB, finish; the arithmetic is `upload_session.h`, which has tests), over
+  one connection, so there is no 150 MB limit as with Dropbox's single
+  upload call. A failure is tried again after 30 s and carries on from the
+  last piece Dropbox confirmed, as long as the device has not restarted in
+  between. Dropbox's certificate is checked against two DigiCert roots
+  (`dropbox_ca.h`).
 - The network has its own task on core 0 and never touches the card: the
   main loop reads the file and hands the bytes over.
 
@@ -392,7 +397,7 @@ in `kScenes`, from a fresh start, into `sim/shots/*.png`, with
 | `lib/dropbox_sync` | Wi-Fi, the web page, Dropbox linking and uploading |
 | `lib/take_rules` | When a take starts and ends and how much is kept |
 | `lib/recorder` | The plain-arithmetic parts, all tested: buffers, WAV header, notices, FILES rows, names, card watching, playback conversion, lamp fade, threshold and volume steps, the speaker's pacing |
-| `test/` | The tests for the two above |
+| `test/` | The tests for the two above, and for `upload_session.h` |
 | `sim/` | The simulator and its pictures |
 | `docs/history.md` | The diary |
 
@@ -417,6 +422,10 @@ list.
 - A 1 kHz tone played at 1 % of full scale and volume 40 comes back through
   the codec's loop at 18 to 20. That is the reference for checking output.
 - Formatting a card took 7.9 s. Connecting to Dropbox takes about 4 s.
+- From Dropbox's documentation, not measured: its single upload call is
+  for files under 150 MB, about 9 minutes at 288 KB a second. That is why
+  recordings go as upload sessions since 24 Nov 2026. One request may
+  carry at most 150 MiB, and a session is valid for 7 days.
 - An estimate, not measured: with around a thousand files in `/sent`,
   moving one more there could take long enough to drop audio on the Basic.
 
@@ -468,6 +477,11 @@ On the Fire, the device as used:
   on the first recording, a marked heading lighting its group, grey rows
   before going in. Also the bar for the recording being uploaded, and the
   heading NOT UPLOADED (my word, where it said WAITING).
+- Uploading in pieces (24 Nov): one recording has gone through it on the
+  Fire, a short one in a single piece (see the history). Still to see: a
+  recording of more than one piece (over 15 s), one over 150 MB (over 9
+  minutes), carrying on after Wi-Fi is cut part of the way, and the
+  Basic's memory during one. Nobody has looked in Dropbox for the file.
 - Deleting a recording while it uploads (24 Nov): flashed to the Fire,
   never run. Not known: that Dropbox really keeps nothing of it, how long
   the next upload waits for the cancelled one to let go, what happens when
@@ -487,19 +501,14 @@ never read from the log.
 
 ## Open
 
-- Dark start after unplugging (20 Nov 2026). Twice, taking USB away left
-  the Fire with a dark screen and the module's green light on: powered,
-  using the battery, firmware not showing. A press of the red button put it
-  right. Then it restarted properly every time, and the cause was never
-  found. Suspects: the pins the processor reads once at reset that the
-  module is wired to, GPIO0 (low means wait for a download) and GPIO12
-  (high sets the flash supply wrong). If Jens sees it again he plugs USB in
-  WITHOUT pressing the red button, and before anything is flashed or the
-  port opened any other way: open the port leaving DTR and RTS alone and
-  send the ROM's sync command at 115200 (c0 00 08 24 00 00 00 00 00 07 07
-  12 20, then 32 times 55, then c0); a reply containing c0 01 08 means it
-  is waiting for a download. The lamp says whether the firmware is running
-  behind a dead screen (three lights green, red on a sound).
+- Dark start: closed by Jens (24 Nov 2026: "fixed by just turning off
+  when USB is unplugged and that's fine"). It was the Fire coming up with
+  a dark screen when power arrived; unplugging no longer restarts it (bit 2
+  of the power chip, see Hardware). What it was, measured on 22 Nov: the
+  firmware running, the display not found by M5.begin. A restart-once
+  remedy and a status answer over serial exist on the branch `dark-starts`,
+  not merged. If a dark screen shows up again on plugging in while off,
+  that branch is where to look.
 - Takes starting at switch-on: seen once by Jens on 19 Nov, not reproduced
   in three tries, cause unknown. A real switch-on cannot be watched over
   USB; to catch it, write the first minute's log to the card.
