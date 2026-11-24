@@ -48,6 +48,8 @@ std::vector<int> gone;  // the numbers of recordings deleted from the made-up ca
 extern ui::Recorder recorder;
 void say(ui::Notice kind, const char* words);
 ui::Recorder recorder = {ui::Recorder::kReady, true, 12, 0, 0, false, 0, false, 1310, 0, "", ui::kQuiet, 0, false, 0, false};
+// As a fresh device has it: monitoring on.
+const bool soundSettings = (recorder.monitorOn = true);
 bool sound = false;  // a made-up signal on the input
 int playingNumber = 0;       // the made-up recording being played back
 uint32_t playingSince = 0, playingLength = 1;
@@ -236,6 +238,9 @@ void act(ui::Action action) {
     case ui::kVolumeDown:
       recorder.volumeDb = max(recorder.volumeDb - 3, -30);
       break;
+    case ui::kMonitorSwitch:
+      recorder.monitorOn = !recorder.monitorOn;
+      break;
     default:
       break;
   }
@@ -292,8 +297,10 @@ const Scene kScenes[] = {
     {"setup-menu", nullptr, "cbc"},
     {"setup-gain-picked", nullptr, "cbccbc"},
     {"setup-threshold-picked", nullptr, "cbcccb"},
-    {"setup-volume-picked", nullptr, "cbccccbaa"},
-    {"setup-colour-picked", nullptr, "cbcccccbc"},
+    {"setup-monitoring-picked", nullptr, "cbccccb"},
+    {"setup-monitoring-off", nullptr, "cbccccbc"},
+    {"setup-volume-picked", nullptr, "cbcccccbaa"},
+    {"setup-colour-picked", nullptr, "cbccccccbc"},
     {"setup-reconnecting", [] { wifi = kReconnecting; }, "c"},
     {"setup-problem", [] { say(ui::kProblem, "No reply from Dropbox"); }, "c"},
     {"setup-unlinked", [] { linked = false; syncStatus = ""; }, "c"},

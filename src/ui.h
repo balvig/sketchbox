@@ -24,6 +24,7 @@ enum Action {
   kThresholdDown,
   kVolumeUp,
   kVolumeDown,
+  kMonitorSwitch,  // monitoring on if it is off, off if it is on
   kClearUploaded,  // delete the uploaded recordings from the card
   kClearWaiting,   // delete those not yet uploaded: they are gone for good
   kDeleteOne,      // delete one recording: chosen() says which
@@ -73,7 +74,9 @@ struct Recorder {
   int playing;           // the number of the recording being played back, 0 if none
   uint32_t playSeconds;  // how far into it
   int playLevel;         // how loud what is being played is just now: its peak, 0 to 32767
-  int volumeDb;          // how loud the headphones are: 0 is the loudest, then -3, -6...
+  int volumeDb;          // how loud the headphones are, or the built-in speaker while that is
+                         // what sounds: 0 is the loudest, then -3, -6...
+  bool monitorOn;        // the live input is played to the headphones (or the speaker)
 };
 
 void begin();

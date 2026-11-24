@@ -17,6 +17,7 @@
 #include <unistd.h>
 
 #include <driver/i2s.h>
+#include <soc/sens_reg.h>
 
 #include <atomic>
 
@@ -30,6 +31,7 @@
 #include "loud_steps.h"
 #include "notices.h"
 #include "play_convert.h"
+#include "speaker_pace.h"
 #include "take_name.h"
 #include "take_rules.h"
 #include "takelist.h"
@@ -138,6 +140,30 @@ std::atomic<uint32_t> readErrors{0};
 // from there in place of the monitoring. Only with PSRAM, where the ring and
 // the buffers live: 256 KB is two thirds of a second, which is how long the
 // main loop may be busy with something else.
+// ---- The built-in speaker ----
+// It plays what the headphone jack is given: the live input (monitoring) or
+// a recording being played back, as one channel. Only with PSRAM, like
+// playing back: M5Unified's speaker driver and the buffer here want some
+// 20 KB, which a core without does not have to spare while uploading.
+// The capture task puts each block in speakerRing; speakerTask hands it on
+// to M5Unified, which has the speaker's converter (on GPIO25, I2S port 0)
+// and resamples to it.
+// It is on while nothing is in the module's headphone jack, and there is no
+// setting for it (Jens, 24 Nov 2026).
+bool speakerThere = false;           // this device has it set up
+bool headphonesIn = false;           // as the module says
+std::atomic<bool> speakerOn{false};  // nothing is in the jack
+// It has a volume of its own, remembered apart from the headphones': the
+// VOLUME row on SETUP changes whichever of the two is sounding.
+int speakerVolumeStep = 6;
+constexpr size_t kSpeakerRingBytes = 1 << 13;  // 85 ms
+constexpr uint32_t kSpeakerRestBlocks = kSampleRate / 1000 * config::kSpeakerRestMs / kBlockFrames;
+ByteRing speakerRing;
+std::atomic<uint32_t> speakerDropped{0};
+// Monitoring: the live input is played to the headphones, and to the speaker
+// when that is on. Off, only recordings played back are heard.
+std::atomic<bool> monitorOn{true};
+
 constexpr size_t kPlayRingBytes = 1 << 18;
 constexpr size_t kPlayChunkFrames = 512;  // read from the file at a time
 ByteRing playRing;                        // put in by the main loop, taken out by the capture task
@@ -284,11 +310,12 @@ void captureTask(void*) {
       if (loudestLeft > loudest) loudest = loudestLeft;
     }
     raise(peak, loudest);
-    // Monitoring, always on: play back what was read. The codec's own analogue
+    // Monitoring: play back what was read. The codec's own analogue
     // input-to-output path gave no sound on this module (see CLAUDE.md).
     // A recording being played back takes the place of the monitoring. (If
     // the main loop has fallen behind with it: silence, not the input.)
-    if (playOn.load()) {
+    const bool playing = playOn.load(), monitoring = monitorOn.load();
+    if (playing) {
       if (playRing.waiting() >= blockBytes) {
         playRing.take(playBlock, blockBytes);
         playedFrames += kBlockFrames;
@@ -305,8 +332,37 @@ void captureTask(void*) {
       } else {
         memset(playBlock, 0, blockBytes);
       }
+    } else if (!monitoring) {
+      memset(playBlock, 0, blockBytes);
     }
     module.play(playBlock, blockBytes);
+    // The same for the built-in speaker, the two ears as one. Only while
+    // there is something to hear: kept running on silence, the speaker's
+    // 8-bit converter buzzes (Jens, 24 Nov 2026). Left alone for a while,
+    // M5Unified brings it to rest.
+    if (speakerOn.load() && (playing || monitoring)) {
+      static int16_t forSpeaker[kBlockFrames];
+      static uint32_t quietBlocks = kSpeakerRestBlocks;
+      int loudestOut = 0;
+      for (size_t i = 0; i < kBlockFrames; ++i) {
+        if (wide) {
+          const int32_t* pair = (const int32_t*)playBlock + 2 * i;
+          forSpeaker[i] = speaker_pace::mono(pair[0] >> 16, pair[1] >> 16);
+        } else {
+          const int16_t* pair = (const int16_t*)playBlock + 2 * i;
+          forSpeaker[i] = speaker_pace::mono(pair[0], pair[1]);
+        }
+        loudestOut = max(loudestOut, abs((int)forSpeaker[i]));
+      }
+      if (loudestOut >= config::kSpeakerRestLevel) {
+        quietBlocks = 0;
+      } else if (quietBlocks < kSpeakerRestBlocks) {
+        ++quietBlocks;
+      }
+      if (quietBlocks < kSpeakerRestBlocks && !speakerRing.put(forSpeaker, sizeof(forSpeaker))) {
+        speakerDropped += kBlockFrames;
+      }
+    }
 
     if (current == kListening) {
       held.add(keptBlock);
@@ -717,6 +773,64 @@ void showLamp(int current) {
 // How loud the headphones are, for the live input and for playing back alike.
 void applyVolume() {
   module.setSpeakerVolume(volume_steps::percent(volumeStep));
+  if (speakerThere) M5.Speaker.setVolume(volume_steps::speaker(speakerVolumeStep));
+}
+
+// Hands the audio waiting for the built-in speaker to M5Unified, a block at
+// a time. M5Unified keeps the pointer it is given until that block has been
+// played and holds two at most, so three blocks are used in turn and the
+// next is only filled once it has room for it. It starts when three blocks
+// are waiting and then tries to keep two (speaker_pace.h): about 40 ms from
+// the jack to the speaker, with what M5Unified itself holds.
+void speakerTask(void*) {
+  constexpr size_t kChunkBytes = kBlockFrames * sizeof(int16_t);
+  static int16_t chunks[3][kBlockFrames];
+  int next = 0;
+  bool running = false;
+  uint32_t fedMs = 0, sameSinceMs = 0;
+  size_t sameBytes = 0;
+  for (;;) {
+    size_t waiting = speakerRing.waiting();
+    if (!running) {
+      if (waiting < 3 * kChunkBytes) {
+        // A block or two left over from a feed that stopped: thrown away,
+        // not played in front of whatever comes next.
+        if (waiting != sameBytes) {
+          sameBytes = waiting;
+          sameSinceMs = millis();
+        } else if (waiting && millis() - sameSinceMs > 100) {
+          speakerRing.take((uint8_t*)chunks[next], kChunkBytes);
+        }
+        delay(2);
+        continue;
+      }
+      running = true;
+    } else if (waiting < kChunkBytes) {
+      if (millis() - fedMs > 60) running = false;
+      delay(1);
+      continue;
+    }
+    while (M5.Speaker.isPlaying(0) >= 2) delay(1);
+    speakerRing.take((uint8_t*)chunks[next], kChunkBytes);
+    M5.Speaker.playRaw(chunks[next], kBlockFrames,
+                       speaker_pace::rate(kSampleRate, waiting / sizeof(int16_t), 2 * kBlockFrames), false, 1, 0, false);
+    next = (next + 1) % 3;
+    fedMs = millis();
+  }
+}
+
+// The built-in speaker sounds while the module says nothing is in its
+// headphone jack. Asked a few times a second.
+void watchSpeaker() {
+  static uint32_t askedMs = 0;
+  if (!speakerThere || millis() - askedMs < 300) return;
+  askedMs = millis();
+  headphonesIn = module.getHPInsertStatus() != 0;
+  if (speakerOn.load() == headphonesIn) {
+    speakerOn.store(!headphonesIn);
+    Serial.printf("headphones: %s, speaker %s\n", headphonesIn ? "plugged in" : "not plugged in",
+                  headphonesIn ? "off" : "on");
+  }
 }
 
 void applyGain() {
@@ -1038,13 +1152,19 @@ void act(ui::Action action) {
     }
     case ui::kVolumeUp:
     case ui::kVolumeDown: {
-      int wanted = volume_steps::step(volumeStep, action == ui::kVolumeUp ? 1 : -1);
-      if (wanted == volumeStep) break;
-      volumeStep = wanted;
-      settings.putInt("volume", volumeStep);  // remembered, like the gain
+      // The headphones', or the speaker's while that is what sounds.
+      int& step = speakerOn.load() ? speakerVolumeStep : volumeStep;
+      int wanted = volume_steps::step(step, action == ui::kVolumeUp ? 1 : -1);
+      if (wanted == step) break;
+      step = wanted;
+      settings.putInt(speakerOn.load() ? "spkvol" : "volume", step);  // remembered, like the gain
       applyVolume();
       break;
     }
+    case ui::kMonitorSwitch:
+      monitorOn.store(!monitorOn.load());
+      settings.putBool("monitor", monitorOn.load());
+      break;
     case ui::kGainUp:
     case ui::kGainDown:
       gainStep = constrain(gainStep + (action == ui::kGainUp ? 1 : -1), 0, 4);
@@ -1071,17 +1191,24 @@ void halt(const char* message) {
 void setup() {
   auto cfg = M5.config();
   cfg.serial_baudrate = 115200;
-  // Neither is used, and on the Fire the built-in microphone sits on GPIO34,
-  // the pin the module sends its audio in on.
-  cfg.internal_spk = false;
+  // The built-in microphone is not used, and on the Fire it sits on GPIO34,
+  // the pin the module sends its audio in on. The speaker is used with
+  // PSRAM only (see speakerRing).
+  cfg.internal_spk = psramFound();
   cfg.internal_mic = false;
   M5.begin(cfg);
 
-  // The built-in speaker's amplifier is always on, and its input (GPIO25) is
-  // otherwise left floating: it then picks up the display's signals and
-  // crackles whenever the screen is drawn. Held low, it has nothing to amplify.
-  pinMode(25, OUTPUT);
-  digitalWrite(25, LOW);
+  // The built-in speaker's amplifier is always on. Where the speaker is
+  // used, M5Unified drives its input (GPIO25) from then on. Where it is not,
+  // the input would be left floating: it then picks up the display's signals
+  // and crackles whenever the screen is drawn, so it is held low and has
+  // nothing to amplify.
+  // (The speaker itself is started further down, after the module's driver.
+  // Until then M5.begin holds the pin low too.)
+  if (!cfg.internal_spk) {
+    pinMode(25, OUTPUT);
+    digitalWrite(25, LOW);
+  }
 
   // Red power button: one short press turns the device on, and off again, as
   // in m5drums. These are settings in the IP5306 power chip (I2C 0x75,
@@ -1105,6 +1232,8 @@ void setup() {
   loudLevel.store(loud_steps::level(loudPercent.load()));
   gainStep = constrain(settings.getInt("gain", 0), 0, 4);  // applied when the codec is set up
   volumeStep = volume_steps::valid(settings.getInt("volume", volume_steps::kTop));  // the same
+  monitorOn.store(settings.getBool("monitor", true));
+  speakerVolumeStep = volume_steps::valid(settings.getInt("spkvol", speakerVolumeStep));
 
   // Stereo and 24 bits need the room PSRAM gives: up to three times the
   // audio to hold and to write, and twice the audio driver's buffers.
@@ -1202,10 +1331,32 @@ void setup() {
   module.setRGBBrightness(constrain(config::kLampBrightness, 0, 100));
   module.setAllRGBLED(0x000000);  // dark until showLamp says otherwise
   if (!shrinkAudioDriver()) halt("Audio driver setup failed");
+  // The built-in speaker, only now. Taking a driver out (as shrinkAudioDriver
+  // just did, on the other port) switches the chip's converter for the
+  // speaker off again: started before this, the speaker got crackle and no
+  // sound (measured 24 Nov 2026: SENS_SAR_DAC_CTRL1 went from 0x02400000 to
+  // 0 across shrinkAudioDriver).
+  if (cfg.internal_spk) {
+    uint8_t* storage = (uint8_t*)ps_malloc(kSpeakerRingBytes);
+    if (storage && M5.Speaker.begin()) {
+      speakerRing.begin(storage, kSpeakerRingBytes);
+      speakerThere = true;
+      applyVolume();
+    } else {
+      pinMode(25, OUTPUT);
+      digitalWrite(25, LOW);
+    }
+  }
   if (mountCard()) loadNextIndex();
   Serial.printf("power: battery %d%%, charging %d, power chip setting 0x%02X\n",
                 (int)M5.Power.getBatteryLevel(), (int)M5.Power.isCharging(),
                 M5.In_I2C.readRegister8(0x75, 0x01, 100000));
+  // (The converter reads 0x02400000 when it is on and fed by the speaker's
+  // driver, 0 when something has switched it off: see above.)
+  if (speakerThere) {
+    Serial.printf("speaker: set up, volume step %d, converter 0x%08X\n", speakerVolumeStep,
+                  (unsigned)READ_PERI_REG(SENS_SAR_DAC_CTRL1_REG));
+  }
   Serial.printf("ready: %u Hz, %d bits, %s, buffer %u KB (%s), holding back %u ms, card %s\n",
                 (unsigned)kSampleRate, bits, channels == 2 ? "stereo" : "mono", (unsigned)(ringSize / 1024),
                 psramFound() ? "PSRAM" : "no PSRAM",
@@ -1214,6 +1365,7 @@ void setup() {
   // On the main loop's core but above it in priority, so drawing and card
   // writes are interrupted for it. Core 0 is left to Wi-Fi.
   xTaskCreatePinnedToCore(captureTask, "capture", 4096, nullptr, 10, nullptr, 1);
+  if (speakerThere) xTaskCreate(speakerTask, "speaker", 3072, nullptr, 3, nullptr);
   dropsync::begin({config::kDropboxAppKey, config::kDeviceName, readyToSend, aboutToMove});
 
   // The codec thumps when it is switched on, loudly enough to start a take.
@@ -1310,6 +1462,7 @@ void loop() {
   }
   current = phase.load();
   showLamp(current);
+  watchSpeaker();
   ui::Recorder view = {};
   view.state = current == kRecording ? ui::Recorder::kRecording
                : current == kListening ? ui::Recorder::kReady : ui::Recorder::kOff;
@@ -1322,7 +1475,8 @@ void loop() {
   view.clippedRight = clippedRightAt && now - clippedRightAt < 1000;
   view.threshold = loudLevel.load();
   view.gainDb = gainStep * 6;
-  view.volumeDb = volume_steps::db(volumeStep);
+  view.volumeDb = volume_steps::db(speakerOn.load() ? speakerVolumeStep : volumeStep);
+  view.monitorOn = monitorOn.load();
   view.stereo = channels == 2;
   view.sampleRate = kSampleRate;
   view.bits = bits;

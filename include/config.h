@@ -57,6 +57,17 @@ constexpr uint32_t kSampleRate = 48000;
 // Fire); without, takes are 16 bits whatever this says.
 constexpr int kBitsPerSample = 24;
 
+// ---- The built-in speaker ----
+// It plays what the headphones would, while nothing is plugged into the
+// headphone jack (only with PSRAM: the Fire). It rests when what it is given
+// has stayed below this level (on the 16-bit scale: 33 is 0.1 % of full
+// scale, -60 dB) for this long, because kept running on silence its 8-bit
+// converter buzzes; the next sound above the level starts it again. The
+// input at rest peaks at 9 to 12 with the gain at 0 dB. Both figures are a
+// first guess (24 Nov 2026).
+constexpr int kSpeakerRestLevel = 33;
+constexpr uint32_t kSpeakerRestMs = 2000;
+
 // ---- The audio module's three lights ----
 // They are a lamp: green while a sound would start a take, red while
 // recording, dark otherwise. How bright, 0 to 100; 0 leaves them dark.

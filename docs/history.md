@@ -1522,3 +1522,66 @@ threshold, volume or colour back to what it was when the row was picked.
 Now it only goes back to the menu, like a press; the value stays as set.
 The remembering and putting back are gone from the code (`kRemember`,
 `kRestore`). A press and a hold now do the same thing on a picked row.
+
+The built-in speaker, and MONITOR (24 Nov 2026). Jens: "can we try the
+playback/monitoring through speaker now? I also realized I do want a
+monitoring on/off setting (that could work for both speaker and audio
+output)". So the option to turn monitoring off, turned down earlier, is
+wanted now. I first built two rows, MONITOR and SPEAKER (OFF / AUTO / ON);
+Jens, on seeing that mentioned: "should only need a monitoring row I
+think, speaker should turn off when audio out (eg always auto) is plugged
+in". So one row, MONITOR, and the speaker follows the headphone jack with
+no setting.
+How it is built: M5Unified's own speaker driver (as m5drums uses it: the
+chip's 8-bit converter on GPIO25, I2S port 0, three buffers in turn), fed
+by a task of ours from a small ring the capture task fills with what it
+gives the codec, mixed to one channel. Only with PSRAM. The stated rate of
+each block is nudged by up to 0.4 % to keep two blocks waiting
+(`speaker_pace.h`), since the speaker and the codec have clocks of their
+own. Free memory on the Fire with it running: 142 KB of the internal heap.
+What went wrong on the way, all measured on the Fire:
+- A test tone I made in the capture task with sinf for every sample took
+  longer than a block lasts, so that task never slept and the main loop
+  stopped (no log, no buttons) until I reset the device. A table of 48
+  samples cured the test. Nothing of it is left in the code.
+- Jens: "btw i haven't heard any sound from it yet", then "it does crackle
+  a bit when I play a sketch, but not the actual sound", then "oh weird I
+  turned monitor off/on and it seems to come on now, and now the speaker
+  makes a noise at all times (even when idle, there's a bit of a buzz)".
+  Read from the chip: with the audio being fed, SENS_SAR_DAC_CTRL1 was 0
+  and the pad's converter was unpowered. Printed after each step of setup:
+  0x02400000 after M5.Speaker.begin and after module.begin, 0 after
+  `shrinkAudioDriver`. So `i2s_driver_uninstall`, called there for port 1,
+  switches the converter off (m5drums never takes a driver out, which is
+  why it works there). Toggling MONITOR let the speaker driver go idle and
+  start again, which switched it back on. Cure: M5.Speaker.begin now comes
+  after shrinkAudioDriver; the start-up log then read "converter
+  0x02400000".
+- My measurement that a tone on the speaker does not leak into the input
+  (input stayed at 7 to 10) was made BEFORE that cure, with the speaker
+  silent. It says nothing. To be done again.
+- The buzz at rest: with MONITOR on the speaker was being fed the silent
+  input all the time, and the 8-bit converter is noisy while it runs
+  (m5drums's notes say the same). So the feed now stops when what it would
+  play has stayed below -60 dB for 2 s and starts on the next sound above
+  that (config.h; both figures my first guess). Not listened to.
+Volume: Jens's headphone volume was at its lowest step (-30 dB), where the
+speaker would hardly be heard, so the speaker has a remembered volume of
+its own (`spkvol`, -12 dB to start with) and the VOLUME row changes
+whichever output is sounding; my choice, he has not seen it described.
+The driver squares its volume and, by its source, 255 plays a full-scale
+sample at the converter's full swing, so the steps are 255, 215, 181 ...
+45 (3 tests more, 93 in all).
+SETUP has seven rows now, 27 pixels apart where six were 32; MONITOR sits
+between THRESHOLD and VOLUME, and picked, its side buttons say OFF and ON
+(all my choice). Scenes `setup-monitor-picked` and `setup-monitor-off`.
+`getHPInsertStatus` read 0 (nothing plugged in) every time; not known what
+was in the jack.
+
+MONITORING, and its buttons (24 Nov 2026, Jens: "monitor -> monitoring and
+it should be right/left just toggles (not right = ON etc)"). The row is
+named MONITORING; picked, either side button switches it to the other
+state, and the side labels are the plain < and > again, as for COLOR
+(those two marks are what was there already, not something he chose for
+this row). Scenes renamed `setup-monitoring-picked` and
+`setup-monitoring-off`.

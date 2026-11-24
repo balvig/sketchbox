@@ -53,7 +53,7 @@ constexpr int kBottomLine = 220;
 
 enum Screen { kTape, kSetup, kFiles, kScreens };
 const char* const kNames[kScreens] = {"TAPE", "SETUP", "FILES"};
-enum Setting { kWifi, kDropbox, kInputGain, kTrigger, kVolume, kColour, kSettings };
+enum Setting { kWifi, kDropbox, kInputGain, kTrigger, kMonitor, kVolume, kColour, kSettings };
 
 int screen = kTape;
 bool fresh = true;  // the screen has just changed: draw all of it
@@ -576,9 +576,10 @@ void drawTape(const Recorder& r) {
 
 // ---- SETUP -----------------------------------------------------------------
 
-// Six items, one to a row, name on the left and state on the right: Wi-Fi,
-// Dropbox, the input gain, the level that starts a take, how loud the
-// headphones are and the accent colour. In the menu (middle button) one row has a bar beside it; the
+// Seven items, one to a row, name on the left and state on the right: Wi-Fi,
+// Dropbox, the input gain, the level that starts a take, whether the live
+// input is heard (monitoring), how loud the headphones are (or the built-in
+// speaker, while nothing is plugged in) and the accent colour. In the menu (middle button) one row has a bar beside it; the
 // middle button picks it, the other rows go dim and left and right change
 // its value, which takes effect at once; a press or a hold of the middle
 // button goes back to the menu and the value stays. Wi-Fi and Dropbox are not changed on the device but on its web page:
@@ -586,7 +587,7 @@ void drawTape(const Recorder& r) {
 // scan for it, until the middle button puts it away.
 //
 constexpr int kItemX = 10;
-constexpr int kItemY[kSettings] = {30, 62, 94, 126, 158, 190};  // evenly spaced
+constexpr int kItemY[kSettings] = {28, 55, 82, 109, 136, 163, 190};  // evenly spaced
 
 // What there is to scan just now, empty if nothing: the page's address, or on
 // the hotspot the details for joining it (the phone then opens the page).
@@ -658,7 +659,8 @@ void drawCode(const char* code, bool all) {
 
 void drawSetup(const Recorder& r) {
   static Field states[kSettings];
-  static const char* const kItemNames[kSettings] = {"WI-FI", "DROPBOX", "INPUT GAIN", "THRESHOLD", "VOLUME", "COLOR"};
+  static const char* const kItemNames[kSettings] = {"WI-FI",   "DROPBOX", "INPUT GAIN", "THRESHOLD",
+                                                    "MONITORING", "VOLUME", "COLOR"};
   static int lastMarked = -2, lastView = -1;  // (the bottom bar redraws itself when its words change)
   if (states[0].w == 0) {
     for (int i = 0; i < kSettings; ++i) {
@@ -722,7 +724,8 @@ void drawSetup(const Recorder& r) {
   // The level that starts a take, in dB below full scale.
   snprintf(text, sizeof(text), "%d dB", (int)lroundf(20.0f * log10f(max(r.threshold, 1) / 32768.0f)));
   states[kTrigger].show(text, tint(kTrigger, kInk), rows);
-  // How loud the headphones are, in dB below the loudest.
+  states[kMonitor].show(r.monitorOn ? "ON" : "OFF", tint(kMonitor, kInk), rows);
+  // How loud the headphones (or the speaker) are, in dB below the loudest.
   snprintf(text, sizeof(text), "%d dB", r.volumeDb);
   states[kVolume].show(text, tint(kVolume, kInk), rows);
   // The colours to pick from, as swatches, with a small line under the one
@@ -1295,6 +1298,8 @@ Action adjust(int step) {
       return step < 0 ? kThresholdDown : kThresholdUp;
     case kVolume:
       return step < 0 ? kVolumeDown : kVolumeUp;
+    case kMonitor:
+      return kMonitorSwitch;  // two choices: either button goes to the other
     case kColour:
       accentIndex = (accentIndex + kAccentCount + step) % kAccentCount;
       accent = kAccents[accentIndex];

@@ -23,4 +23,14 @@ inline int setting(int step) { return 33 - (kTop - valid(step)) * 2; }
 // that into the setting as (percent * 33 + 50) / 100.
 inline int percent(int step) { return (setting(step) * 100 + 16) / 33; }
 
+// The same step for the built-in speaker, as M5Unified's speaker volume, 0
+// to 255. That library squares it, and with this core's settings 255 plays
+// a full-scale sample at the full swing of the speaker's converter (worked
+// out from its source, not measured), so each 3 dB down is a factor of
+// 10^(-3/40) here: 255, 215, 181... down to 45.
+inline int speaker(int step) {
+  static constexpr int kVolumes[kTop + 1] = {45, 54, 64, 76, 90, 108, 128, 152, 181, 215, 255};
+  return kVolumes[valid(step)];
+}
+
 }  // namespace volume_steps

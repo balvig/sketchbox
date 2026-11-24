@@ -33,7 +33,7 @@ put the story at the end of the history file.
 - Settings belong in `include/config.h`, in code, unless they are on SETUP.
 
 Things he has turned down, so they are not proposed again without a reason
-(details in the history): an option to turn monitoring off; small status
+(details in the history): small status
 lines under SETUP's rows and lamps beside them; the upload speed or a
 percentage on any screen; warnings in red or grey second lines on the delete
 questions; a patch-cable picture on SETUP; a "web page on/off" setting;
@@ -88,8 +88,11 @@ SD card on the display's SPI bus, chip select GPIO4. Only the main loop may
 use the card, because of that shared bus. The slot has no card-present
 signal, as far as known.
 
-Built-in speaker: not used. Its amplifier is always on, so GPIO25 is held
-low to stop it crackling. A faint hiss remains (not looked into).
+Built-in speaker: 1 W, in the core, on GPIO25 through an amplifier that is
+always on, fed by the chip's own 8-bit converter (I2S port 0; the module
+has port 1). Used on the Fire (see "The built-in speaker"). On the Basic it
+is not, and GPIO25 is held low there to stop it crackling. A faint hiss
+remains at rest (not looked into).
 
 Power: an IP5306 chip (I2C 0x75). Register 0x01 is set at start-up: bit 5
 on and bit 7 off, so one short press of the red button switches on and off
@@ -116,7 +119,7 @@ PlatformIO, Arduino framework, platform pinned as in m5drums (its CLAUDE.md
 has why, and the install notes).
 
 - `pio run -e fire -t upload` (about 20 s) or `pio run -e basic -t upload`.
-- `pio test -e native`: 90 tests on the computer, no device.
+- `pio test -e native`: 93 tests on the computer, no device.
 - `pio run -e sim`: the simulator, and all its pictures again.
 - Logs: `pio device monitor`. Opening the port restarts the device. To read
   it without a restart, open it with pyserial leaving DTR and RTS alone
@@ -139,7 +142,8 @@ of that name (it broke `readFormat` on the device while the tests passed).
 ## What the firmware does
 
 Settings are in `include/config.h`. What the device remembers is in NVS:
-`sketchbox` (`next`, `loud`, `gain`, `volume`, `accent`), `wifi`, and
+`sketchbox` (`next`, `loud`, `gain`, `volume`, `spkvol`, `monitor`,
+`accent`), `wifi`, and
 `dropbox` (`refresh`).
 
 ### Recording
@@ -174,13 +178,15 @@ Settings are in `include/config.h`. What the device remembers is in NVS:
   the main loop through a buffer: 2 MB in PSRAM on the Fire, 16 KB on the
   Basic (170 ms). The library's I2S driver is replaced by a smaller one
   (6 x 256 frames, `shrinkAudioDriver`), for the Basic's memory.
-- Monitoring is always on: the capture task plays back each block it
-  reads, each channel to its own ear.
+- Monitoring: the capture task plays back each block it reads, each
+  channel to its own ear. MONITORING on SETUP turns it off (remembered; on
+  for a fresh device): then the live input is not heard, on headphones or
+  speaker, and only recordings played back are.
 - Input gain: 0 to +24 dB in steps of 6. The library's automatic level
   control and the jack's microphone power feed are switched off.
 - Headphone volume: eleven steps of 3 dB from the codec's loudest, for the
-  live input and playback alike (`lib/recorder/volume_steps.h`). There is
-  no off (my choice).
+  live input and playback alike (`lib/recorder/volume_steps.h`). The
+  speaker has a volume of its own on the same steps.
 - The module's three lights are a lamp: green while a sound would start a
   take, red while recording, dark otherwise, each change faded over a third
   of a second (`lamp_fade.h`; colours and brightness in config.h).
@@ -243,6 +249,30 @@ be played while it is being uploaded: when the upload ends, dropsync says
 so just before it moves the file to `/sent` (`Settings::moving`), playback
 closes the file (`aboutToMove`) and opens it again where it then is.
 
+### The built-in speaker
+
+Only with PSRAM (it and its buffer want some 20 KB). While the module says
+nothing is in its headphone jack (`getHPInsertStatus`, asked three times a
+second), the speaker plays what the jack is given: the live input if
+MONITORING is on, or a recording being played back, the two channels as one.
+There is no setting for it (Jens: it follows the jack).
+- The capture task puts each block in a small buffer; `speakerTask` hands
+  it to M5Unified's speaker driver, which resamples to the converter.
+  The two run off different clocks, so each block is passed on as a touch
+  faster or slower than 48 kHz to keep about two blocks waiting
+  (`lib/recorder/speaker_pace.h`). About 40 ms behind the jack, by
+  arithmetic.
+- It rests when what it is given has stayed below -60 dB for 2 s
+  (`kSpeakerRestLevel`, `kSpeakerRestMs` in config.h, both a first guess),
+  because kept running on silence the converter buzzes.
+- Its volume is remembered apart from the headphones' (`spkvol`; a fresh
+  device starts at -12 dB): VOLUME on SETUP shows and changes whichever of
+  the two is sounding (my choice). Top is a full-scale sample at the
+  converter's full swing, by the driver's source.
+- M5.Speaker.begin must come after `shrinkAudioDriver`: taking an I2S
+  driver out, on either port, switches the converter off (measured; the
+  start-up log says "converter 0x02400000" when it is on).
+
 ## Screens
 
 `src/ui.cpp`, drawn straight to the display, only what changed. No
@@ -275,8 +305,8 @@ TAPE
   sent is the background (`lib/recorder/notices.h`).
 
 SETUP
-- Six rows, name left and state right: WI-FI, DROPBOX, INPUT GAIN,
-  THRESHOLD, VOLUME, COLOR.
+- Seven rows, name left and state right: WI-FI, DROPBOX, INPUT GAIN,
+  THRESHOLD, MONITORING, VOLUME, COLOR (27 pixels apart; my spacing).
 - The middle button goes into the menu; left and right move the mark; the
   middle button picks the row, the others dim, and left and right change
   its value, which takes effect at once. Holding goes back one level;
@@ -285,8 +315,10 @@ SETUP
   the web page and gives the whole screen to a code to scan, until the
   middle button puts it away.
 - THRESHOLD is the level that starts a take: 2, 3, 4, 6, 8 or 12 % of full
-  scale, shown in dB. COLOR is the accent: pink (the default), red, orange,
-  yellow, green, blue.
+  scale, shown in dB. MONITORING is ON or OFF; picked, either side button
+  switches it to the other. VOLUME is the headphones', or the
+  speaker's while nothing is plugged in. COLOR is the accent: pink (the
+  default), red, orange, yellow, green, blue.
 
 FILES
 - Two groups under small headings, NOT UPLOADED and UPLOADED, each with its
@@ -349,7 +381,7 @@ in `kScenes`, from a fresh start, into `sim/shots/*.png`, with
 | `include/config.h` | Settings |
 | `lib/dropbox_sync` | Wi-Fi, the web page, Dropbox linking and uploading |
 | `lib/take_rules` | When a take starts and ends and how much is kept |
-| `lib/recorder` | The plain-arithmetic parts, all tested: buffers, WAV header, notices, FILES rows, names, card watching, playback conversion, lamp fade, threshold and volume steps |
+| `lib/recorder` | The plain-arithmetic parts, all tested: buffers, WAV header, notices, FILES rows, names, card watching, playback conversion, lamp fade, threshold and volume steps, the speaker's pacing |
 | `test/` | The tests for the two above |
 | `sim/` | The simulator and its pictures |
 | `docs/history.md` | The diary |
@@ -397,8 +429,23 @@ On the Fire, the device as used:
   carrying on when its file is moved at the end, has never been run at
   all: it builds, and was not tried on the device (that would have put a
   test file in Jens's Dropbox).
-- VOLUME: not tried by Jens. That the steps are 3 dB is from the datasheet
-  as remembered, and whether changing it clicks is not known.
+- VOLUME: that the steps are 3 dB is from the datasheet as remembered, and
+  whether changing it clicks is not known.
+- The speaker (24 Nov). Jens heard it once, by accident of a restart,
+  with a buzz at rest; since the fix for the converter and the rest after
+  2 s of silence, nobody has listened. Not known: how it sounds, how loud
+  the steps are, whether the rest cuts in and out audibly, whether 40 ms
+  behind is a nuisance, whether it leaks into recordings (the one
+  measurement of that was made while the speaker was silent, so it says
+  nothing). Whether `getHPInsertStatus` works on Jens's module (C9 and a
+  resistor are off it): it read "nothing plugged in" throughout, and
+  whether headphones were in is not known. If it never reads plugged in,
+  the speaker cannot be silenced except by MONITORING off and not playing.
+- MONITORING: Jens switched it off and on once on the Fire (that is what
+  brought the speaker to life before the fix). Whether OFF silences the
+  live input on headphones and speaker, and leaves playback alone, has
+  not been reported. The seven rows have only been looked at in the
+  simulator's pictures.
 - Changing the Wi-Fi network without a restart: never tried.
 - The card question: only YES has been seen. Not NO and the UNREADABLE
   lamp, the question over other screens, a format that fails. A good card
@@ -443,12 +490,8 @@ never read from the log.
 
 ## Next
 
-- The built-in speaker for playing recordings back when nothing is in the
-  headphone jack (Jens, 21 Nov 2026: "next up", and it must be possible to
-  switch off). Not started. First to find out: whether the module can
-  tell that something is plugged in (the library has `getHPInsertStatus`,
-  untried, and C9 and a resistor near that circuit are off Jens's module).
-  Other facts gathered are in the history.
+- Nothing waiting. (The speaker and MONITORING went in on 24 Nov; what is
+  untried about them is in the list above.)
 
 ## Parked
 

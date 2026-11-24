@@ -2,6 +2,8 @@
 // They run on the computer, with no device: `pio test -e native`.
 #include <unity.h>
 
+#include <math.h>
+
 #include <vector>
 
 #include "byte_ring.h"
@@ -13,6 +15,7 @@
 #include "level_strip.h"
 #include "loud_steps.h"
 #include "volume_steps.h"
+#include "speaker_pace.h"
 #include "notices.h"
 #include "take_name.h"
 #include "take_rules.h"
@@ -928,6 +931,36 @@ void test_volume_survives_the_librarys_rounding() {
   TEST_ASSERT_EQUAL_INT(100, volume_steps::percent(volume_steps::kTop));
 }
 
+void test_speaker_volume_follows_the_same_steps() {
+  TEST_ASSERT_EQUAL_INT(255, volume_steps::speaker(volume_steps::kTop));
+  // The speaker's library squares its volume: each step down must then
+  // leave 3 dB less, give or take the rounding to a whole number.
+  for (int step = 1; step <= volume_steps::kTop; ++step) {
+    float ratio = (float)volume_steps::speaker(step - 1) / volume_steps::speaker(step);
+    float dB = 20.0f * log10f(ratio * ratio);
+    TEST_ASSERT_FLOAT_WITHIN(0.3f, -3.0f, dB);
+  }
+  TEST_ASSERT_EQUAL_INT(45, volume_steps::speaker(-5));
+}
+
+void test_speaker_pace_nudges_the_rate_towards_what_is_wanted() {
+  TEST_ASSERT_EQUAL_UINT32(48000, speaker_pace::rate(48000, 512, 512));
+  TEST_ASSERT_TRUE(speaker_pace::rate(48000, 768, 512) > 48000);   // too much waiting: faster
+  TEST_ASSERT_TRUE(speaker_pace::rate(48000, 256, 512) < 48000);   // too little: slower
+  TEST_ASSERT_EQUAL_UINT32(48096, speaker_pace::rate(48000, 768, 512));
+  // Never more than 0.4 % off, however far out the waiting is.
+  TEST_ASSERT_EQUAL_UINT32(48192, speaker_pace::rate(48000, 4096, 512));
+  TEST_ASSERT_EQUAL_UINT32(47808, speaker_pace::rate(48000, 0, 512));
+  TEST_ASSERT_EQUAL_UINT32(48000, speaker_pace::rate(48000, 100, 0));
+}
+
+void test_speaker_gets_the_mean_of_the_two_ears() {
+  TEST_ASSERT_EQUAL_INT16(1000, speaker_pace::mono(1000, 1000));
+  TEST_ASSERT_EQUAL_INT16(0, speaker_pace::mono(32767, -32767));
+  TEST_ASSERT_EQUAL_INT16(32767, speaker_pace::mono(32767, 32767));
+  TEST_ASSERT_EQUAL_INT16(-32768, speaker_pace::mono(-32768, -32768));
+}
+
 // ---- The strip of bars on a recording's page ----
 
 void test_strip_is_empty_until_something_is_played() {
@@ -1042,6 +1075,9 @@ int main() {
   RUN_TEST(test_volume_goes_from_the_loudest_down_in_steps_of_3_dB);
   RUN_TEST(test_volume_stops_at_the_ends_and_mends_a_wrong_value);
   RUN_TEST(test_volume_survives_the_librarys_rounding);
+  RUN_TEST(test_speaker_volume_follows_the_same_steps);
+  RUN_TEST(test_speaker_pace_nudges_the_rate_towards_what_is_wanted);
+  RUN_TEST(test_speaker_gets_the_mean_of_the_two_ears);
   RUN_TEST(test_strip_is_empty_until_something_is_played);
   RUN_TEST(test_strip_puts_the_newest_at_the_right_and_moves_the_rest_left);
   RUN_TEST(test_strip_bars_grow_with_the_level_and_stay_in_their_room);
