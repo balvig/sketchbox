@@ -1585,3 +1585,31 @@ state, and the side labels are the plain < and > again, as for COLOR
 (those two marks are what was there already, not something he chose for
 this row). Scenes renamed `setup-monitoring-picked` and
 `setup-monitoring-off`.
+
+A marked heading on FILES (24 Nov 2026, Jens: "selecting a header in the
+files browser should not give it the pink border but simply fill the whole
+row with background white (on which it will say uploaded and delete? as
+now)"). The marked heading has no accent bar at its left any more; the row
+is filled white edge to edge (20 of its 24 rows of pixels, so the words
+sit in the middle of the white), with the name and count in black at the
+left and DELETE? in black at the right, where it was a small white box.
+The recordings of the group still turn white. `drawHeading` in ui.cpp;
+seen in the simulator (`files-on-uploaded`, `files-on-not-uploaded`).
+
+Noise from the speaker while recording and uploading (24 Nov 2026, Jens:
+"the device makes a noise when recording now", "like even if monitoring
+is turned off", "also when uploading"). Not measured; reasoned from
+M5Unified's source. A second after the last sound its speaker task stops
+the I2S and switches the converter off (`_spk_i2s_set_dac(port, false,
+false)`), which leaves GPIO25 as an RTC pad driven by nothing. That pin
+is the amplifier's input, and floating it picks up whatever is busy
+nearby: the same thing as the crackle of 18 Nov, which was cured then by
+holding the pin low, and that cure was lost when the speaker took the pin
+over. Now `speakerTask` holds the pin low (rtc_gpio_deinit, output, low)
+1.5 s after the last block it passed on, and switches the converter's
+output on again (`dac_output_enable`) before the first block of the next
+sound, in case M5Unified had not yet got as far as switching it off and
+so would not switch it on. Builds for both cores. NOT flashed: the Fire
+was off USB. If the noise is also there while the speaker is sounding
+(monitoring on), that is the converter itself, which takes the chip's
+supply as its reference, and this does nothing for it.

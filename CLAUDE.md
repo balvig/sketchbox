@@ -269,6 +269,11 @@ There is no setting for it (Jens: it follows the jack).
   device starts at -12 dB): VOLUME on SETUP shows and changes whichever of
   the two is sounding (my choice). Top is a full-scale sample at the
   converter's full swing, by the driver's source.
+- At rest the speaker's pin (GPIO25) is held low by `speakerTask`.
+  M5Unified switches the converter off a second after the last sound,
+  which leaves the amplifier's input connected to nothing, and it then
+  picks up the card and Wi-Fi: the speaker made a noise while recording
+  and uploading.
 - M5.Speaker.begin must come after `shrinkAudioDriver`: taking an I2S
   driver out, on either port, switches the converter off (measured; the
   start-up log says "converter 0x02400000" when it is on).
@@ -330,8 +335,10 @@ FILES
   move the mark, round at the ends, over recordings and headings alike;
   holding a side button keeps stepping; holding the middle button comes
   back out. The middle label is the marked row's name.
-- With the mark on a heading, that row shows DELETE? and all the
-  recordings of its group turn white (without the mark's bar). A press asks
+- With the mark on a heading, that row is filled white from edge to
+  edge, its words in black with DELETE? at the right, and it has no bar at
+  its left. All the recordings of its group turn white (without the
+  mark's bar). A press asks
   whether to delete the whole group from the card. NO is the left button,
   YES the right, the middle one puts the question away.
 - A press on a recording opens its page: its name, "0:07 / 2:57" and,
@@ -433,7 +440,11 @@ On the Fire, the device as used:
   whether changing it clicks is not known.
 - The speaker (24 Nov). Jens heard it once, by accident of a restart,
   with a buzz at rest; since the fix for the converter and the rest after
-  2 s of silence, nobody has listened. Not known: how it sounds, how loud
+  2 s of silence, he has reported a noise while recording and uploading
+  (monitoring off), and nothing else. The cure for that noise, the pin
+  held low at rest, builds but has NOT been flashed or run (the Fire was
+  off USB): not known whether it cures it, or whether the speaker still
+  starts properly after a rest. Not known: how it sounds, how loud
   the steps are, whether the rest cuts in and out audibly, whether 40 ms
   behind is a nuisance, whether it leaks into recordings (the one
   measurement of that was made while the speaker was silent, so it says

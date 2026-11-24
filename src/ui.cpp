@@ -782,17 +782,21 @@ const takelist::Take& takeOn(const file_rows::Row& row) {
   return takelist::at(row.uploaded ? uploadedAt[row.index] : waitingAt[row.index]);
 }
 
-// What pressing the middle button does to the marked row, at the right end
-// of that row: a word on a light box, as the screen's name is in the top
-// bar. `right`, `y`: where the word ends and where its top is.
-void tag(int right, int y, const char* words) {
-  int width = (int)strlen(words) * 6;
-  lcd.fillRect(right - width - 8, y - 3, width + 8, 14, kInk);
+// A group's heading, on line `y`: its name and how many. Marked, it has no
+// bar at its left like a marked recording: the row is filled white from edge
+// to edge, with the words in black and, at the right, what pressing the
+// middle button asks (Jens, 24 Nov 2026).
+void drawHeading(int y, const char* words, bool here) {
+  if (here) {
+    lcd.fillRect(0, y + 4, 320, 20, kInk);
+  } else {
+    lcd.drawFastHLine(8, y + 23, 304, kDim);
+  }
   smallText(1, kDim);
-  lcd.setTextColor(kBlack, kInk);
-  lcd.drawString(words, right - width - 4, y);
+  lcd.setTextColor(here ? kBlack : kDim, here ? kInk : kBlack);
+  lcd.drawString(words, 8, y + 10);
+  if (here) lcd.drawString("DELETE?", 312 - 7 * 6, y + 10);
 }
-
 
 
 // The recording on its way to Dropbox has a bar at the right end of its row,
@@ -822,27 +826,21 @@ void drawFileRow(int line, int index) {
   // With the mark on a heading, the recordings under it are meant too: they
   // are as bright as a marked row, without its bar.
   bool lit = browsing && file_rows::lit(groups, marked, index);
-  if (here) lcd.fillRect(0, y + 2, 3, 20, accent);
   switch (row.kind) {
     // A heading says what can be done with its group: deleting acts on all
     // of them.
     // (Shown on the marked row only.)
     case file_rows::kWaitingHeading:
-      lcd.drawFastHLine(8, y + 23, 304, kDim);
       snprintf(text, sizeof(text), "NOT UPLOADED  %d", takelist::waiting());
-      smallText(1, here ? kInk : kDim);
-      lcd.drawString(text, 8, y + 10);
-      if (here) tag(312, y + 10, "DELETE?");
+      drawHeading(y, text, here);
       break;
     case file_rows::kUploadedHeading:
-      lcd.drawFastHLine(8, y + 23, 304, kDim);
       snprintf(text, sizeof(text), "UPLOADED  %d", takelist::total() - takelist::waiting());
-      smallText(1, here ? kInk : kDim);
-      lcd.drawString(text, 8, y + 10);
-      if (here) tag(312, y + 10, "DELETE?");
+      drawHeading(y, text, here);
       break;
     case file_rows::kSketch: {
       const takelist::Take& take = takeOn(row);
+      if (here) lcd.fillRect(0, y + 2, 3, 20, accent);
       lcd.drawFastHLine(8, y + 23, 304, kFaint);
       snprintf(text, sizeof(text), "SKETCH %03d", take.number);
       // White is for what the mark is on, or means: every other row is

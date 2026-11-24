@@ -16,7 +16,9 @@
 #include <SPI.h>
 #include <unistd.h>
 
+#include <driver/dac.h>
 #include <driver/i2s.h>
+#include <driver/rtc_io.h>
 #include <soc/sens_reg.h>
 
 #include <atomic>
@@ -782,17 +784,31 @@ void applyVolume() {
 // next is only filled once it has room for it. It starts when three blocks
 // are waiting and then tries to keep two (speaker_pace.h): about 40 ms from
 // the jack to the speaker, with what M5Unified itself holds.
+//
+// At rest the speaker's pin is held low here. M5Unified switches the
+// converter off a second after the last sound, which leaves the pin, the
+// amplifier's input, connected to nothing: it then picks up the card and
+// Wi-Fi at work, and the speaker made a noise while recording and uploading
+// (Jens, 24 Nov 2026). M5Unified switches the converter on again by itself
+// when sound comes; it is done here too, in case it had not yet got as far
+// as switching it off.
 void speakerTask(void*) {
   constexpr size_t kChunkBytes = kBlockFrames * sizeof(int16_t);
   static int16_t chunks[3][kBlockFrames];
   int next = 0;
-  bool running = false;
+  bool running = false, heldLow = false;
   uint32_t fedMs = 0, sameSinceMs = 0;
   size_t sameBytes = 0;
   for (;;) {
     size_t waiting = speakerRing.waiting();
     if (!running) {
       if (waiting < 3 * kChunkBytes) {
+        if (!heldLow && millis() - fedMs > 1500) {
+          rtc_gpio_deinit(GPIO_NUM_25);
+          pinMode(25, OUTPUT);
+          digitalWrite(25, LOW);
+          heldLow = true;
+        }
         // A block or two left over from a feed that stopped: thrown away,
         // not played in front of whatever comes next.
         if (waiting != sameBytes) {
@@ -805,6 +821,10 @@ void speakerTask(void*) {
         continue;
       }
       running = true;
+      if (heldLow) {
+        dac_output_enable(DAC_CHANNEL_1);
+        heldLow = false;
+      }
     } else if (waiting < kChunkBytes) {
       if (millis() - fedMs > 60) running = false;
       delay(1);
