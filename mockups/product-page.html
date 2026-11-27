@@ -236,6 +236,7 @@ h1 {
 .btn:hover { background: #f4483b; }
 .btn:active { transform: translate(4px, 4px); box-shadow: 1px 1px 0 var(--ink); }
 .btn:focus-visible { outline: 4px dashed var(--ink); outline-offset: 4px; }
+.note { font-weight: 400; font-size: .95rem; }
 
 /* The upload, drawn flat over the 3D panel: a file flying into a cloud. */
 .cloud {
@@ -638,8 +639,12 @@ footer small { font-weight: 400; font-size: .9rem; }
         <article class="panel step">
           <h3>Flash it</h3>
           <div class="wide">
-            <p>Stack it, put the card in, and plug it into your computer with a USB-C cable. Then:</p>
-            <div><button class="btn" type="button" id="flash">Install Sketchbox</button></div>
+            <p>Plug the M5Stack into your computer with a USB-C cable. Then:</p>
+            <esp-web-install-button manifest="firmware/manifest.json">
+              <button class="btn" type="button" slot="activate">Install Sketchbox</button>
+              <p class="note" slot="unsupported">Installing from here needs Chrome or Edge on a computer. Or build it yourself:</p>
+              <p class="note" slot="not-allowed">Installing from here only works when this page is served over https.</p>
+            </esp-web-install-button>
             <p class="or">Or build it yourself</p>
             <pre class="term"><span><i>$</i> git clone https://github.com/balvig/sketchbox-m5</span><span><i>$</i> cd sketchbox-m5</span><span><i>$</i> pio run -e fire -t upload</span></pre>
           </div>
@@ -655,6 +660,8 @@ footer small { font-weight: 400; font-size: .9rem; }
 </div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<!-- The installer: flashes over USB from the browser (Web Serial). -->
+<script type="module" src="https://unpkg.com/esp-web-tools@10.4.0/dist/web/install-button.js?module"></script>
 <script>
 const SHOTS = {
   "files-sketch-playing": "data:image/png;base64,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",

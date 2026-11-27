@@ -1,0 +1,65 @@
+# The product page and its web installer, on GitHub Pages, and for a tag a
+# GitHub release with the firmware attached: sketchbox-fire.bin (the whole
+# image, flashed at 0), sketchbox-fire-app.bin (the app alone, for updates
+# over the air) and SHA256SUMS. The names stay the same from release to
+# release, so .../releases/latest/download/<name> always gives the newest.
+# Runs when a version tag is pushed (git tag v1.0 && git push --tags), or by
+# hand from the Actions tab (then the page only, no release). Needs Pages set
+# to "GitHub Actions" in the repository's settings, and a public repository
+# (or a plan with Pages for private ones).
+name: Site
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/cache@v4
+        with:
+          path: ~/.platformio
+          key: pio-${{ hashFiles('platformio.ini') }}
+      - run: pip install platformio
+      - run: tools/make_site.sh "${{ github.ref_type == 'tag' && github.ref_name || '' }}"
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+      - name: Release
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "$TAG" --generate-notes --verify-tag
+          gh release upload "$TAG" --clobber \
+            _site/firmware/sketchbox-fire.bin \
+            _site/firmware/sketchbox-fire-app.bin \
+            _site/firmware/SHA256SUMS
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

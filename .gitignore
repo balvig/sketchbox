@@ -14,3 +14,6 @@
 
 # Recordings copied off the SD card
 *.wav
+
+# The built web page and installer (tools/make_site.sh)
+_site/

@@ -126,6 +126,14 @@ has why, and the install notes).
   (setting them false is what restarts it).
 - To try an upload speed, call esptool.py with `--baud`;
   `PLATFORMIO_UPLOAD_SPEED` does not override platformio.ini.
+- The web installer: `tools/make_site.sh` builds `_site/` (the product page
+  from `mockups/` as index.html, and the Fire's firmware merged into one
+  image with a manifest for ESP Web Tools). `python3 -m http.server -d
+  _site` and Chrome on localhost to try it. `.github/workflows/site.yml`
+  puts it on GitHub Pages when a `v*` tag is pushed, and makes a GitHub
+  release with the whole image, the app alone (for updates over the air)
+  and SHA256SUMS, under the same names every time; Pages is not set up
+  and the repository is private (27 Nov 2026). Fire only.
 
 Test builds, with `PLATFORMIO_BUILD_FLAGS=`:
 - `-DLEVELS`: prints each channel's peak once a second.
@@ -493,6 +501,11 @@ On the Fire, the device as used:
 - Whether the jack chevrons on TAPE line up with the real jacks, and
   whether they are too faint on the real panel (one pixel thin).
 - The lamp's brightness (25 of 100) is a guess nobody has commented on.
+
+The web installer (27 Nov): built and its button seen on localhost; it
+has never flashed a device. Not known: whether it works with the CH9102 at
+the speed ESP Web Tools picks, how long it takes, what its erase question
+does to NVS in practice. The workflow has never run.
 
 On the Basic: nothing of 20 Nov has been flashed (48 kHz, the lamp, the
 volume, the clear-out, FILES). Its card may still hold `takeNNN.wav` files,
