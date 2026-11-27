@@ -609,6 +609,16 @@ footer a.gh:hover { background: #2b2520; }
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
 <!-- The installer: flashes over USB from the browser (Web Serial). -->
+<script>
+  // ESP Web Tools asks Chrome for any serial port, and Chrome then lists
+  // Bluetooth and system ports too. Only show the USB chips M5Stack cores
+  // use: WCH (CH9102 on the Fire v2.7, CH340) and Silicon Labs (CP2104).
+  if (navigator.serial) {
+    const requestPort = navigator.serial.requestPort.bind(navigator.serial);
+    navigator.serial.requestPort = (options) =>
+      requestPort(options && options.filters ? options : { filters: [{ usbVendorId: 0x1a86 }, { usbVendorId: 0x10c4 }] });
+  }
+</script>
 <script type="module" src="https://unpkg.com/esp-web-tools@10.4.0/dist/web/install-button.js?module"></script>
 <script>
 const SHOTS = {
