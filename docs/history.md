@@ -1725,3 +1725,9 @@ settings. The version shown is `git describe`; Jens is to tag v1.0.
 The name (27 Nov 2026, Jens: "the product's name is Sketchbox"): the hotspot and
 the device's web page say "Sketchbox", no longer "Sketchbox-M5" (`kDeviceName`),
 and the screens page is "Sketchbox screens". The repository keeps its name.
+
+The installer in four pieces, flashed to the Fire from localhost (27 Nov
+2026). Jens: "it worked", taken to mean the flash went through with the
+Wi-Fi and Dropbox settings kept. That flash also carried the start-up
+changes (silent until settled, the dark-start restart) and the hotspot's
+new name; nothing has been reported on those yet.

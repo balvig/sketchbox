@@ -507,14 +507,16 @@ On the Fire, the device as used:
   whether they are too faint on the real panel (one pixel thin).
 - The lamp's brightness (25 of 100) is a guess nobody has commented on.
 
-Start-up (27 Nov), built, not flashed: whether the burst of static at
+Start-up (27 Nov), flashed to the Fire with the installer, not yet
+reported on: whether the burst of static at
 switch-on (speaker and meter, Jens) is gone; how long the longer wait
 takes (the "input settled after" log line); whether the dark-start
 restart ever steps in and brings the screen back.
 
-The web installer (27 Nov): Jens flashed the Fire with it from
-localhost, the merged image, which wiped the settings. The four pieces
-that should keep them have not been flashed yet. The workflow has never run.
+The web installer (27 Nov): flashed the Fire from localhost in four
+pieces, settings kept (Jens: "it worked"). Not known: how it behaves on
+https from GitHub Pages; whether the erase question's yes wipes NVS as
+it should. The workflow has never run.
 
 On the Basic: nothing of 20 Nov has been flashed (48 kHz, the lamp, the
 volume, the clear-out, FILES). Its card may still hold `takeNNN.wav` files,
