@@ -1,6 +1,6 @@
 # The product page and its web installer, on GitHub Pages, and for a tag a
 # GitHub release with the firmware attached: sketchbox-fire.bin (the whole
-# image, flashed at 0), sketchbox-fire-app.bin (the app alone, for updates
+# image, flashed at 0; it wipes the device's settings), sketchbox-fire-app.bin (the app alone, for updates
 # over the air) and SHA256SUMS. The names stay the same from release to
 # release, so .../releases/latest/download/<name> always gives the newest.
 # Runs when a version tag is pushed (git tag v1.0 && git push --tags), or by

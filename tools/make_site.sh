@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # Builds the web page with its installer into _site/: the product page as
-# index.html, and in firmware/ the Fire's firmware as one image (bootloader,
-# partition table, boot selector and app at their offsets) with the manifest
-# ESP Web Tools reads. Also there, for the GitHub release: the app alone
-# (what an update over the air would write into the spare slot) and
-# SHA256SUMS for both. Used by .github/workflows/site.yml, and by hand to try
-# the installer locally:
+# index.html, and in firmware/ the Fire's firmware in its four pieces
+# (bootloader, partition table, boot selector, app) with the manifest ESP Web
+# Tools reads. Also there, for the GitHub release: the whole image merged
+# into one file, to write at 0 with esptool (it wipes the settings), and
+# SHA256SUMS for it and the app. Used by .github/workflows/site.yml, and by
+# hand to try the installer locally:
 #
 #   tools/make_site.sh && python3 -m http.server -d _site 8000
 #
@@ -40,6 +40,14 @@ pio pkg exec -p tool-esptoolpy -- esptool.py --chip esp32 merge_bin -o "$out/fir
 cp "$build/firmware.bin" "$out/firmware/sketchbox-fire-app.bin"
 (cd "$out/firmware" && shasum -a 256 sketchbox-fire.bin sketchbox-fire-app.bin > SHA256SUMS)
 
+# The installer writes the pieces one by one, not the merged image: that one
+# also covers the gap between them, where the settings are kept (NVS,
+# 0x9000-0xE000: Wi-Fi, the Dropbox link, SETUP), and wipes them. Only the
+# installer's erase question should do that.
+cp "$build/bootloader.bin" "$out/firmware/bootloader.bin"
+cp "$build/partitions.bin" "$out/firmware/partitions.bin"
+cp "$boot_app0" "$out/firmware/boot_app0.bin"
+
 cat > "$out/firmware/manifest.json" <<EOF
 {
   "name": "Sketchbox",
@@ -48,7 +56,12 @@ cat > "$out/firmware/manifest.json" <<EOF
   "builds": [
     {
       "chipFamily": "ESP32",
-      "parts": [{ "path": "sketchbox-fire.bin", "offset": 0 }]
+      "parts": [
+        { "path": "bootloader.bin", "offset": 4096 },
+        { "path": "partitions.bin", "offset": 32768 },
+        { "path": "boot_app0.bin", "offset": 57344 },
+        { "path": "sketchbox-fire-app.bin", "offset": 65536 }
+      ]
     }
   ]
 }

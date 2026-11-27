@@ -1706,3 +1706,18 @@ branch's status task. With bit 2 of the power chip off, power arrives on a
 press of the red button or on plugging in while off, so those are the
 starts it covers. Built for the Fire and the Basic, 97 tests pass; not
 flashed.
+
+The web installer's first flash (27 Nov 2026). Opened as a file, the page
+could not reach its manifest; served on localhost it did. Chrome's port
+list showed Bluetooth and system ports too (Jens: "it's kinda difficult to
+know what to pick"): the page now asks for WCH (vendor 0x1A86; the Fire's
+CH9102 is 0x55D4) and Silicon Labs (0x10C4) chips only, since ESP Web Tools
+has no filter of its own; the filtered list has not been seen by me. Then
+Jens: "installing does seem to blow away the wifi/dropbox settings (even
+when not checking erase)". Cause: the merged image runs from 0 to the end
+of the app and fills the gap at 0x9000-0xE000, where NVS is, with blank
+bytes. The manifest now lists the four pieces at their offsets as
+PlatformIO writes them (bootloader 0x1000, partitions 0x8000, boot_app0
+0xE000, app 0x10000), so only the erase question touches the settings. Not
+yet flashed. The merged image stays on the release, for esptool, and wipes
+settings. The version shown is `git describe`; Jens is to tag v1.0.
