@@ -7,32 +7,33 @@ The screen and three buttons replace the Pi version's panel, wiring and case.
 
 This file says how things are now (rewritten 20 Nov 2026). The story of how
 they got that way is `docs/history.md`: the why behind decisions, the
-measurements behind figures, everything tried and dropped, Jens's own words.
+measurements behind figures, everything tried and dropped.
 Read it before reopening a question that looks settled here. To keep it this
 way: when something changes, change the section here that describes it, and
 put the story at the end of the history file.
 
-## Working with Jens
+## Working on this project
 
-- Jens commits the project himself. Do not commit.
-- The screens are his design. He picks from mock-ups or pictures, often
-  after several rounds; do not settle a look or a wording for him. Where
-  something here is marked "my choice", he has not confirmed it.
+- Do not commit; commits are made by hand.
+- The screens are the user's design, picked from mock-ups or pictures,
+  often after several rounds; do not settle a look or a wording on their
+  behalf. Where something here is marked "my choice", it has not been
+  confirmed.
 - The look: Teenage Engineering. White line drawing on black, small
   capitals, one accent colour, red and green only where they mean something.
   Few words, no small print, no ornament.
 - After any change to `src/ui.cpp`: `pio run -e sim` and look at the
-  pictures that should have changed. He looks at `sim/shots/index.html` or
-  the simulator's window. Do not publish the pictures to an artifact.
+  pictures that should have changed. They are looked at in
+  `sim/shots/index.html` or the simulator's window. Do not publish the pictures to an artifact.
 - `sim/shots/` is committed on purpose (the pictures are the history of the
   screens). Do not add it to `.gitignore`.
-- Anything that could come out loud in his headphones (test tones, a change
-  to the input wiring): tell him to take them off first.
+- Anything that could come out loud in headphones (test tones, a change
+  to the input wiring): say to take them off first.
 - Say what was measured, what was only seen in the simulator, and what
-  nobody has tried. He goes by it.
+  nobody has tried.
 - Settings belong in `include/config.h`, in code, unless they are on SETUP.
 
-Things he has turned down, so they are not proposed again without a reason
+Things turned down, so they are not proposed again without a reason
 (details in the history): small status
 lines under SETUP's rows and lamps beside them; the upload speed or a
 percentage on any screen; warnings in red or grey second lines on the delete
@@ -67,7 +68,7 @@ Module Audio (M144): ES8388 codec (I2C 0x10) and its own controller (0x33).
   arrives on the codec's input 1. Read from the codec, each pair of samples
   is the jack's right channel and then its left; played, the left ear comes
   first.
-- Capacitor C9 is off Jens's module (20 Nov 2026), and by accident the
+- Capacitor C9 is off the module in use (20 Nov 2026), and by accident the
   resistor beside it, so the HEADPHONE jack is output only. With C9 on, the
   jack's left channel is dull, quiet and noisy: a module that still has it
   needs `config::kStereo` false. The fault and the cure, with photos:
@@ -77,7 +78,7 @@ Module Audio (M144): ES8388 codec (I2C 0x10) and its own controller (0x33).
   measured without ears (see "Test builds").
 - The input amplifier goes from 0 to +24 dB, nothing below 0. Full scale at
   the jack is about 2.1 Vrms; a modular synth's plus or minus 5 V is about
-  4.5 dB over. Jens turns the synth down.
+  4.5 dB over: the synth is turned down.
 - The codec's analogue monitoring path gives no sound (cause unknown), so
   monitoring is done in firmware.
 - Where the jacks are against the screen, from M5Stack's size drawings:
@@ -97,8 +98,7 @@ remains at rest (not looked into).
 Power: an IP5306 chip (I2C 0x75). Register 0x01 is set at start-up: bit 5
 on and bit 7 off, so one short press of the red button switches on and off
 (as in m5drums); bit 2 off, so the chip does not start the 5 V again after
-USB is taken away (Jens is living with that for a while, 22 Nov 2026; on
-until then). It reads 0x39 in the start-up log. The chip keeps its settings
+USB is taken away (decided 22 Nov 2026, for a while; on until then). It reads 0x39 in the start-up log. The chip keeps its settings
 while a battery is connected.
 - The red button also resets the processor and cannot be read by the
   firmware.
@@ -174,7 +174,7 @@ Settings are in `include/config.h`. What the device remembers is in NVS:
   anything below `kQuietPercent` in config.h (3 %, or the threshold if
   that is lower), and is cut off 0.5 s after the last sound above that.
   It is kept if it holds at least 0.2 s of blocks above the threshold in
-  total (`kShortestMs`; 0.5 until 21 Nov, 0.2 is Jens trying it out);
+  total (`kShortestMs`; 0.5 until 21 Nov, 0.2 on trial);
   otherwise it is deleted.
 - With PSRAM the take only starts once that 0.2 s of loud audio has been
   heard; the audio since the sound began is held back (3.5 s of room) and
@@ -226,7 +226,7 @@ Settings are in `include/config.h`. What the device remembers is in NVS:
 
 ### Wi-Fi and Dropbox
 
-All in `lib/dropbox_sync`, a library of its own that Jens wants to reuse in
+All in `lib/dropbox_sync`, a library of its own, to be reused in
 m5drums: keep it free of anything about takes or recording, and do not
 include project headers (`config.h`) from inside it. `dropsync.h` is its
 whole interface and its README says what a host firmware must provide.
@@ -276,7 +276,7 @@ Only with PSRAM (it and its buffer want some 20 KB). While the module says
 nothing is in its headphone jack (`getHPInsertStatus`, asked three times a
 second), the speaker plays what the jack is given: the live input if
 MONITORING is on, or a recording being played back, the two channels as one.
-There is no setting for it (Jens: it follows the jack).
+There is no setting for it: it follows the jack.
 - The capture task puts each block in a small buffer; `speakerTask` hands
   it to M5Unified's speaker driver, which resamples to the converter.
   The two run off different clocks, so each block is passed on as a touch
@@ -460,12 +460,12 @@ On the Fire, the device as used:
   holds the playing up, is not known. Playing a recording while it uploads, and
   carrying on when its file is moved at the end, has never been run at
   all: it builds, and was not tried on the device (that would have put a
-  test file in Jens's Dropbox).
+  test file in the real Dropbox).
 - VOLUME: that the steps are 3 dB is from the datasheet as remembered, and
   whether changing it clicks is not known.
-- The speaker (24 Nov). Jens heard it once, by accident of a restart,
-  with a buzz at rest; since the fix for the converter and the rest after
-  2 s of silence, he has reported a noise while recording and uploading
+- The speaker (24 Nov). Heard once, by accident of a restart, with a
+  buzz at rest; since the fix for the converter and the rest after 2 s of
+  silence, the only report is a noise while recording and uploading
   (monitoring off), and nothing else. The cure for that noise, the pin
   held low at rest, builds but has NOT been flashed or run (the Fire was
   off USB): not known whether it cures it, or whether the speaker still
@@ -473,11 +473,11 @@ On the Fire, the device as used:
   the steps are, whether the rest cuts in and out audibly, whether 40 ms
   behind is a nuisance, whether it leaks into recordings (the one
   measurement of that was made while the speaker was silent, so it says
-  nothing). Whether `getHPInsertStatus` works on Jens's module (C9 and a
+  nothing). Whether `getHPInsertStatus` works on the module in use (C9 and a
   resistor are off it): it read "nothing plugged in" throughout, and
   whether headphones were in is not known. If it never reads plugged in,
   the speaker cannot be silenced except by MONITORING off and not playing.
-- MONITORING: Jens switched it off and on once on the Fire (that is what
+- MONITORING: switched off and on once on the Fire (that is what
   brought the speaker to life before the fix). Whether OFF silences the
   live input on headphones and speaker, and leaves playback alone, has
   not been reported. The seven rows have only been looked at in the
@@ -509,12 +509,12 @@ On the Fire, the device as used:
 
 Start-up (27 Nov), flashed to the Fire with the installer, not yet
 reported on: whether the burst of static at
-switch-on (speaker and meter, Jens) is gone; how long the longer wait
+switch-on (speaker and meter) is gone; how long the longer wait
 takes (the "input settled after" log line); whether the dark-start
 restart ever steps in and brings the screen back.
 
 The web installer (27 Nov): flashed the Fire from localhost in four
-pieces, settings kept (Jens: "it worked"). Not known: how it behaves on
+pieces, settings kept. Not known: how it behaves on
 https from GitHub Pages; whether the erase question's yes wipes NVS as
 it should. The workflow has never run.
 
@@ -525,15 +525,15 @@ never read from the log.
 
 ## Open
 
-- Dark start: back (27 Nov 2026, Jens: "sometimes it still boots with no
-  picture on screen (just the green light)"). Measured on 22 Nov: the
+- Dark start: back (27 Nov 2026: sometimes a start with no picture, only
+  the module's green light). Measured on 22 Nov: the
   firmware running, the display not found by M5.begin. Cause not known.
   The branch `dark-starts`'s remedy is now in main: setup restarts the
   processor once if the display was not found after power arrived (log:
   "display: not found ... restarting"). The branch's status answer over
   serial (`?`, `tools/ask.py`) was not brought over; it is there if the
   remedy does not do it.
-- Takes starting at switch-on: seen once by Jens on 19 Nov, not reproduced
+- Takes starting at switch-on: seen once on 19 Nov, not reproduced
   in three tries, cause unknown. A real switch-on cannot be watched over
   USB; to catch it, write the first minute's log to the card.
 - Whether the Basic stays a Sketchbox. A fair amount of code exists only
@@ -547,8 +547,8 @@ never read from the log.
 ## Parked
 
 - The Pi version's Dropbox linking could also have the code pasted in,
-  which would remove its self-signed certificate step (Jens's idea).
+  which would remove its self-signed certificate step (the user's idea).
 
-Next, in order: whatever Jens says about the screens; then the untried
+Next, in order: whatever comes up about the screens; then the untried
 list above, starting with listening to a stereo take and to one played
 back.

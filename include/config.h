@@ -21,7 +21,7 @@ constexpr char kDropboxAppKey[] = "itcb22kycicimai";
 
 // How loud counts as sound, in percent of full scale, until it is changed on
 // the device's SETUP screen (which then remembers it). 4 % is about -28 dB.
-// (The Pi version uses 3 %; Jens asked for a little more here, 18 Nov 2026.)
+// (The Pi version uses 3 %; a little more was asked for here, 18 Nov 2026.)
 constexpr int kLoudPercent = 4;
 // While a take is being recorded, anything below this counts as silence, in
 // percent of full scale. Separate from the level that starts a take, as in
@@ -35,7 +35,7 @@ constexpr uint32_t kSilenceMs = 3000;
 constexpr uint32_t kTailMs = 500;
 // A take needs this much sound in it, counting only the loud parts, so a few
 // clicks or bumps with quiet in between do not add up to one. The Pi version
-// uses 100; Jens chose 500 for this one (17 Nov 2026), and is trying 200
+// uses 100; 500 was chosen for this one (17 Nov 2026), and 200 is on trial
 // (21 Nov 2026). With PSRAM it is also how long a sound must have been loud
 // before the take starts (see kWaitBeforeStarting below).
 constexpr uint32_t kShortestMs = 200;
@@ -86,8 +86,8 @@ constexpr uint32_t kLampRecording = 0xFF0000;
 // With enough memory (PSRAM again: the Fire, not the Basic) takes are
 // stereo, twice the size. Without it, or with this false, mono: the jack's
 // right channel.
-// This needs capacitor C9 off the audio module (done on Jens's, 20 Nov
-// 2026, see CLAUDE.md): with it on, the jack's left channel arrives noisy,
+// This needs capacitor C9 off the audio module (done on the one in use,
+// 20 Nov 2026, see CLAUDE.md): with it on, the jack's left channel arrives noisy,
 // and duller and quieter than the right. Nothing is done to either channel.
 // The fault and the cure, with photos:
 // https://yo3hjv.substack.com/p/ham5dsp-another-hw-problem-with-m5stack

@@ -59,7 +59,7 @@ int screen = kTape;
 bool fresh = true;  // the screen has just changed: draw all of it
 
 // A card that cannot be read: the question whether to erase and format it
-// comes up by itself, over whatever screen is showing (Jens, 19 Nov 2026).
+// comes up by itself, over whatever screen is showing (19 Nov 2026).
 // Since it may come up just as a button is being pressed for something
 // else, and a yes erases the card, presses are ignored for its first second.
 bool cardQuestion = false;
@@ -263,7 +263,7 @@ void drawTeeth(float angle, Colour colour) {
 // and bottom edges are (kShellTop, kShellBottom). So a chevron rides on each
 // of those edges, pointing in on the one and out on the other, and the
 // outline reads as the way the sound takes. (Chevrons, one pixel thin like
-// the cassette's own lines, where there were filled arrowheads: Jens, 20 Nov
+// the cassette's own lines, where there were filled arrowheads: 20 Nov
 // 2026.)
 constexpr int kShellTop = 45, kShellBottom = 194;
 
@@ -405,7 +405,7 @@ void paintNotice(lgfx::LGFXBase& to, int x, int y, int kind, const char* words, 
   }
 }
 
-// A problem is said on whatever screen is showing (Jens, 20 Nov 2026): on
+// A problem is said on whatever screen is showing (20 Nov 2026): on
 // TAPE in the notice line, with everything else that happens; on the other
 // screens here, in the top bar between the screen's name and the icons, for
 // as long as the notice lasts.
@@ -566,7 +566,7 @@ void drawTape(const Recorder& r) {
     drawMeter(r, fresh);
   }
   // A tape deck's button, no word: what pressing does. Armed, the stop
-  // square; disarmed, the record dot. Both white (Jens: not a red dot).
+  // square; disarmed, the record dot. Both white, not a red dot.
   if (r.state == Recorder::kOff) {
     drawBottom("", fresh, nullptr, nullptr, 0, 1, kInk);
   } else {
@@ -785,7 +785,7 @@ const takelist::Take& takeOn(const file_rows::Row& row) {
 // A group's heading, on line `y`: its name and how many. Marked, it has no
 // bar at its left like a marked recording: the row is filled white from edge
 // to edge, with the words in black and, at the right, what pressing the
-// middle button asks (Jens, 24 Nov 2026).
+// middle button asks (24 Nov 2026).
 void drawHeading(int y, const char* words, bool here) {
   if (here) {
     lcd.fillRect(0, y + 4, 320, 20, kInk);
@@ -844,7 +844,7 @@ void drawFileRow(int line, int index) {
       lcd.drawFastHLine(8, y + 23, 304, kFaint);
       snprintf(text, sizeof(text), "SKETCH %03d", take.number);
       // White is for what the mark is on, or means: every other row is
-      // grey, in the list and before going into it (Jens, 20 Nov 2026).
+      // grey, in the list and before going into it (20 Nov 2026).
       smallText(2, here || lit ? kInk : kDim);
       lcd.drawString(text, 8, y + 4);
       // Its length. While it is being uploaded, how far that has got: it
@@ -980,7 +980,7 @@ void drawClearHeading(int count, int most, Colour colour, bool ofWaiting, bool a
 // the middle button goes back. A bar on this page means uploading, as on the
 // list: an arrow and a bar at the right end of the name's row while the
 // recording is on its way to Dropbox. (Until 21 Nov 2026 a bar under the
-// time was the playhead; Jens wanted that gone, so that the two are not
+// time was the playhead; it went, so that the two are not
 // mixed up.)
 constexpr int kStripX = 16, kStripMid = 152, kStripPitch = 4, kStripBarW = 2;
 constexpr uint32_t kStripMs = 80;  // one bar's stretch of time: the strip is 5.8 s long
@@ -1216,8 +1216,8 @@ void drawFiles(const Recorder& r) {
     lastVersion = takelist::version();
     lastFirst = -2;  // (so that the rows are all drawn when there are some again)
     // The card is usually read in a moment, and "reading" is said at once
-    // all the same (Jens tried it with a wait of 400 ms and without, and
-    // kept it without, 19 Nov 2026). Above 0, it is only said if the reading
+    // all the same (tried with a wait of 400 ms and without, and kept
+    // without, 19 Nov 2026). Above 0, it is only said if the reading
     // takes longer than that.
     constexpr uint32_t kReadingAfterMs = 0;
     int wanted = takelist::version() > 0 ? 2 : millis() - since >= kReadingAfterMs ? 1 : 0;
@@ -1381,7 +1381,7 @@ Action press(int button, bool held) {
       }
       // Holding goes back one level: from a picked item to the menu, its
       // value staying as it was set (until 24 Nov 2026 that cancelled the
-      // change; Jens changed his mind), and from the menu out of it.
+      // change), and from the menu out of it.
       if (held) {
         if (adjusting) {
           adjusting = false;

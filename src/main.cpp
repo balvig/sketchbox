@@ -151,7 +151,7 @@ std::atomic<uint32_t> readErrors{0};
 // to M5Unified, which has the speaker's converter (on GPIO25, I2S port 0)
 // and resamples to it.
 // It is on while nothing is in the module's headphone jack, and there is no
-// setting for it (Jens, 24 Nov 2026).
+// setting for it (24 Nov 2026).
 bool speakerThere = false;           // this device has it set up
 bool headphonesIn = false;           // as the module says
 std::atomic<bool> speakerOn{false};  // nothing is in the jack
@@ -343,7 +343,7 @@ void captureTask(void*) {
     module.play(playBlock, blockBytes);
     // The same for the built-in speaker, the two ears as one. Only while
     // there is something to hear: kept running on silence, the speaker's
-    // 8-bit converter buzzes (Jens, 24 Nov 2026). Left alone for a while,
+    // 8-bit converter buzzes (24 Nov 2026). Left alone for a while,
     // M5Unified brings it to rest.
     if (speakerOn.load() && (playing || monitoring)) {
       static int16_t forSpeaker[kBlockFrames];
@@ -514,7 +514,7 @@ void loadNextIndex() {
 // now, not when sound arrives, so that nothing has to wait for the card then.
 void startListening() {
   if (!cardReady && !mountCard()) {
-    return;  // the lamp on TAPE says NO CARD: no notice as well (Jens)
+    return;  // the lamp on TAPE says NO CARD: no notice as well
   }
   loadNextIndex();
   // Never write over a take that is already there (another card, say). A file
@@ -649,11 +649,11 @@ bool cardAnswers() {
 
 // A card can be put in without switching off. Called about once a second,
 // and only while the lamp says NO CARD: with a working card in the slot
-// nothing is looked at (Jens did not want the card polled all the time), so
+// nothing is looked at (polling the card all the time was turned down), so
 // a card taken out is found only when the next take cannot be written, as
 // before. What to do about what is found is decided in
 // lib/recorder/card_watch.h, which has tests. Nothing is said on the screen:
-// the lamp on TAPE changes (Jens: the lamp is enough).
+// the lamp on TAPE changes: the lamp is enough.
 void watchCard() {
   bool there;
   if (cardMounted) {
@@ -792,7 +792,7 @@ void applyVolume() {
 // converter off a second after the last sound, which leaves the pin, the
 // amplifier's input, connected to nothing: it then picks up the card and
 // Wi-Fi at work, and the speaker made a noise while recording and uploading
-// (Jens, 24 Nov 2026). M5Unified switches the converter on again by itself
+// (24 Nov 2026). M5Unified switches the converter on again by itself
 // when sound comes; it is done here too, in case it had not yet got as far
 // as switching it off.
 void speakerTask(void*) {
@@ -959,7 +959,7 @@ int cleared = 0;
 
 // A recording that is to be deleted while it is on its way to Dropbox: the
 // upload is given up, so that it does not get there and the file is free to
-// go (Jens, 24 Nov 2026). `name`: the file's, as on the card. The main loop
+// go (24 Nov 2026). `name`: the file's, as on the card. The main loop
 // is told not to say it was uploaded.
 bool gaveUpUpload = false;
 
@@ -996,8 +996,8 @@ void clearStep() {
     return;
   }
   // None left, or one that would not go (and would be found again for ever).
-  // (Only a failure is said on TAPE: that it worked shows on FILES. Jens,
-  // 20 Nov 2026.)
+  // (Only a failure is said on TAPE: that it worked shows on FILES. 20 Nov
+  // 2026.)
   clearing = false;
   if (path[0]) say(ui::kProblem, "Could not delete");
   Serial.printf("card: %d %s recordings deleted%s\n", cleared, clearingWaiting ? "waiting" : "uploaded",
@@ -1259,8 +1259,8 @@ void setup() {
   M5.In_I2C.bitOn(0x75, 0x01, 0x20, 100000);
   // Bit 2 = start the 5 V again by itself after USB is taken away. Cleared,
   // so that unplugging switches the device off (the chip cuts the power for
-  // a second either way) and the red button switches it on again: Jens is
-  // living with that for a while (22 Nov 2026). Set, unplugging restarts
+  // a second either way) and the red button switches it on again: decided
+  // for a while on 22 Nov 2026. Set, unplugging restarts
   // the device on battery. The chip remembers the bit, so it is cleared
   // here, not just left alone.
   M5.In_I2C.bitOff(0x75, 0x01, 0x04, 100000);
@@ -1359,7 +1359,7 @@ void setup() {
                        : SAMPLE_RATE_48K);
 
   // Output, for monitoring. As in m5drums, but for the volume: 82 there and
-  // here until 19 Nov 2026, when Jens found the headphones quiet. 100 is the
+  // here until 19 Nov 2026, when the headphones were found quiet. 100 is the
   // codec's loudest output setting (0x21 of 0x21 in its registers 46 and 47),
   // and what a fresh device starts with; since 20 Nov it is a setting on
   // SETUP, remembered.

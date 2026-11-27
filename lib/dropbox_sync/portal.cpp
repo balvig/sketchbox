@@ -62,7 +62,7 @@ void showPage() {
   String page;
   if (net::setupMode()) {
     page = head("Connect to Wi-Fi");
-    page += F("<p>Recording works without a network. Sending takes to Dropbox needs one.</p>");
+    page += F("<p>Recording works without a network. Sending audio to Dropbox requires one.</p>");
     page += wifiForm();
   } else if (!dropbox::configured()) {
     page = head("Dropbox");

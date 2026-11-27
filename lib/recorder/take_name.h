@@ -2,7 +2,7 @@
 // tested on a computer.
 //
 // Until 18 Nov 2026 the files were called takeNNN.wav. Those are no longer
-// recognised (Jens, 20 Nov 2026): one left on a card is not listed, uploaded
+// recognised (20 Nov 2026): one left on a card is not listed, uploaded
 // or touched. (In the code a recording is still "a take".)
 #pragma once
 #include <stddef.h>
