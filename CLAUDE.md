@@ -159,9 +159,11 @@ Settings are in `include/config.h`. What the device remembers is in NVS:
 - With PSRAM (the Fire): 48 kHz, 24 bits, stereo, 288 KB a second. Without
   (the Basic): 48 kHz, 16 bits, mono, the jack's right channel. Levels, the
   meter and the threshold are on the 16-bit scale either way.
-- It starts armed. At start-up it waits until the input has been quiet for
-  0.5 s (3 s at most), so the codec's switch-on thump starts nothing; the
-  remembered gain is applied only after that, and the wait runs again.
+- It starts armed. At start-up it waits until the input has stayed below
+  `kSettledLevel` (-54 dB at 0 dB gain) for 0.5 s, 3 s at most, so the
+  codec's switch-on thump and its fading noise start nothing and are not
+  monitored: headphones and speaker are silent until then. The remembered
+  gain is applied only after that, and the wait runs again.
 - While listening, the next take's file is already open. There are two
   levels, as in the Pi version's SoX command (`silence 1 0.1 3% 1 3.0
   3%`). A take starts when a block peaks above the threshold (set on
@@ -502,6 +504,11 @@ On the Fire, the device as used:
   whether they are too faint on the real panel (one pixel thin).
 - The lamp's brightness (25 of 100) is a guess nobody has commented on.
 
+Start-up (27 Nov), built, not flashed: whether the burst of static at
+switch-on (speaker and meter, Jens) is gone; how long the longer wait
+takes (the "input settled after" log line); whether the dark-start
+restart ever steps in and brings the screen back.
+
 The web installer (27 Nov): built and its button seen on localhost; it
 has never flashed a device. Not known: whether it works with the CH9102 at
 the speed ESP Web Tools picks, how long it takes, what its erase question
@@ -514,14 +521,14 @@ never read from the log.
 
 ## Open
 
-- Dark start: closed by Jens (24 Nov 2026: "fixed by just turning off
-  when USB is unplugged and that's fine"). It was the Fire coming up with
-  a dark screen when power arrived; unplugging no longer restarts it (bit 2
-  of the power chip, see Hardware). What it was, measured on 22 Nov: the
-  firmware running, the display not found by M5.begin. A restart-once
-  remedy and a status answer over serial exist on the branch `dark-starts`,
-  not merged. If a dark screen shows up again on plugging in while off,
-  that branch is where to look.
+- Dark start: back (27 Nov 2026, Jens: "sometimes it still boots with no
+  picture on screen (just the green light)"). Measured on 22 Nov: the
+  firmware running, the display not found by M5.begin. Cause not known.
+  The branch `dark-starts`'s remedy is now in main: setup restarts the
+  processor once if the display was not found after power arrived (log:
+  "display: not found ... restarting"). The branch's status answer over
+  serial (`?`, `tools/ask.py`) was not brought over; it is there if the
+  remedy does not do it.
 - Takes starting at switch-on: seen once by Jens on 19 Nov, not reproduced
   in three tries, cause unknown. A real switch-on cannot be watched over
   USB; to catch it, write the first minute's log to the card.

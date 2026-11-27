@@ -1685,3 +1685,24 @@ bytes, least free memory 80244)". So start, one append and finish were
 all accepted by Dropbox, and on one connection (it connected once for the
 three calls). One piece only; nothing longer has gone yet, and nobody has
 looked in Dropbox for the file.
+
+Static at switch-on, and the dark start back (27 Nov 2026). Jens:
+"Sometimes there's a burst of static when turning on the M5 in the
+internal speak (and also on the meters)", and "Sometimes it still boots
+with no picture on screen (just the green light), maybe related to
+dark-starts branch". Not measured; reasoned from the code. The capture
+task, which monitors, starts before the start-up wait, so the codec's
+switch-on thump (full scale in stereo, 20 Nov) went to the headphones and,
+since 24 Nov, the speaker. And the wait ended once the input was below the
+threshold (4 %, -28 dB) for 0.5 s, while the meter shows down to -60 dB:
+the fading noise after it was on the meter and in the speaker. Changed:
+monitoring is silent until the wait is over (`settled` in main.cpp), and
+the wait is for the input below `kSettledLevel` in config.h (66, -54 dB,
+doubled per 6 dB of gain; a first guess), still 3 s at most. If the noise
+fades slowly the wait now runs to 3 s every time; the log line says.
+The dark start: the remedy from the branch `dark-starts` (restart once if
+M5.begin found no display after power arrived) is now in main, without the
+branch's status task. With bit 2 of the power chip off, power arrives on a
+press of the red button or on plugging in while off, so those are the
+starts it covers. Built for the Fire and the Basic, 97 tests pass; not
+flashed.

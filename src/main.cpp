@@ -165,6 +165,9 @@ std::atomic<uint32_t> speakerDropped{0};
 // Monitoring: the live input is played to the headphones, and to the speaker
 // when that is on. Off, only recordings played back are heard.
 std::atomic<bool> monitorOn{true};
+// False until the start-up wait is over: the codec's switch-on noise is not
+// monitored, on the headphones or the speaker.
+std::atomic<bool> settled{false};
 
 constexpr size_t kPlayRingBytes = 1 << 18;
 constexpr size_t kPlayChunkFrames = 512;  // read from the file at a time
@@ -316,7 +319,7 @@ void captureTask(void*) {
     // input-to-output path gave no sound on this module (see CLAUDE.md).
     // A recording being played back takes the place of the monitoring. (If
     // the main loop has fallen behind with it: silence, not the input.)
-    const bool playing = playOn.load(), monitoring = monitorOn.load();
+    const bool playing = playOn.load(), monitoring = monitorOn.load() && settled.load();
     if (playing) {
       if (playRing.waiting() >= blockBytes) {
         playRing.take(playBlock, blockBytes);
@@ -1383,6 +1386,21 @@ void setup() {
     }
   }
   if (mountCard()) loadNextIndex();
+  // The dark start (measured 22 Nov 2026, branch `dark-starts`): sometimes,
+  // when power arrives, M5.begin does not find the display (the panel gives
+  // no signature and the library does not ask again), and the firmware runs
+  // with no screen. A reset with the power already up finds it (the red
+  // button did). So do that reset here, once: only after power arriving,
+  // so a core whose display is really gone does not restart for ever. Done
+  // after the card is mounted, to be as like the red button's reset as
+  // possible: it is not known whether the display needs time, or the card
+  // (on the same wires) set up first. Monitoring has not started, so the
+  // codec's second thump is not played.
+  if (M5.Display.width() <= 0 && esp_reset_reason() == ESP_RST_POWERON) {
+    Serial.printf("display: not found %u ms after power arrived, restarting\n", (unsigned)millis());
+    Serial.flush();
+    ESP.restart();
+  }
   Serial.printf("power: battery %d%%, charging %d, power chip setting 0x%02X\n",
                 (int)M5.Power.getBatteryLevel(), (int)M5.Power.isCharging(),
                 M5.In_I2C.readRegister8(0x75, 0x01, 100000));
@@ -1403,21 +1421,25 @@ void setup() {
   if (speakerThere) xTaskCreate(speakerTask, "speaker", 3072, nullptr, 3, nullptr);
   dropsync::begin({config::kDropboxAppKey, config::kDeviceName, readyToSend, aboutToMove});
 
-  // The codec thumps when it is switched on, loudly enough to start a take.
-  // Wait until the input has been quiet for half a second (3 s at most, in
-  // case something is already playing) before listening.
+  // The codec thumps when it is switched on, loudly enough to start a take,
+  // and its noise dies away slowly: until 27 Nov 2026 the wait ended below
+  // the threshold, and the rest of the noise came out of the speaker and
+  // showed on the meter. Wait until the input has been below kSettledLevel
+  // for half a second (3 s at most, in case something is already playing)
+  // before listening or monitoring.
   auto settle = [](const char* when) {
+    const int level = config::kSettledLevel << gainStep;
     uint32_t began = millis(), quietSince = began;
     int loudest = 0;
     while (millis() - began < 3000 && millis() - quietSince < 500) {
       delay(20);
       int heard = peak.exchange(0);
       loudest = max(loudest, heard);
-      if (heard >= loudLevel.load()) quietSince = millis();
+      if (heard >= level) quietSince = millis();
     }
     bool quiet = millis() - quietSince >= 500;
-    Serial.printf("input %s after %u ms %s (loudest %d, threshold %d)\n", quiet ? "settled" : "still loud",
-                  (unsigned)(millis() - began), when, loudest, loudLevel.load());
+    Serial.printf("input %s after %u ms %s (loudest %d, settled below %d)\n", quiet ? "settled" : "still loud",
+                  (unsigned)(millis() - began), when, loudest, level);
   };
   settle("at 0 dB");
   // The remembered gain only now: with it on from the start the thump is
@@ -1431,6 +1453,7 @@ void setup() {
     snprintf(when, sizeof(when), "at +%d dB", gainStep * 6);
     settle(when);
   }
+  settled.store(true);
   if (armed) startListening();
 }
 

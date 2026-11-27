@@ -46,6 +46,13 @@ constexpr uint32_t kLeadMs = 23;
 // does, holding the audio back meanwhile. Without PSRAM, or with this false,
 // the take starts at once and is thrown away afterwards if it was too short.
 constexpr bool kWaitBeforeStarting = true;
+// At switch-on the codec thumps (up to full scale), and the noise takes a
+// while to die away. Nothing listens or is monitored until the input has
+// stayed below this level for half a second, 3 s at most: on the 16-bit
+// scale with the gain at 0 dB (66 is 0.2 % of full scale, -54 dB; the input
+// at rest peaks at 9 to 12), and twice as high for each 6 dB of gain. A
+// first guess (27 Nov 2026).
+constexpr int kSettledLevel = 66;
 
 
 // ---- How fine the recording is ----
