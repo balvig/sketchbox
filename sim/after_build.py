@@ -13,7 +13,7 @@ FOLDER = os.path.join(env.subst("$PROJECT_DIR"), "sim", "shots")  # noqa: F821
 
 HEAD = """<!doctype html><meta charset=utf-8>
 <meta name=viewport content="width=device-width,initial-scale=1">
-<title>Sketchbox M5 screens</title>
+<title>Sketchbox screens</title>
 <style>
 :root { color-scheme: dark; --bg:#111210; --line:#34352f; --fg:#f0f0e6; --dim:#9a9a90; --accent:#ff5aaa; }
 body { margin:0; background:var(--bg); color:var(--fg); font:15px/1.5 system-ui,-apple-system,sans-serif;
@@ -28,7 +28,7 @@ img { display:block; width:100%; height:auto; image-rendering:pixelated; backgro
   border:1px solid var(--line); border-radius:8px; }
 figcaption { margin-top:6px; color:var(--dim); font-size:13px; }
 </style>
-<main><header><h1>Sketchbox M5 screens</h1>
+<main><header><h1>Sketchbox screens</h1>
 <p>Every state of every screen, drawn by the firmware's own screen code running on a computer.
 Made again each time that code changes. Colours on the real panel differ a little.</p></header>
 """

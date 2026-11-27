@@ -1721,3 +1721,7 @@ PlatformIO writes them (bootloader 0x1000, partitions 0x8000, boot_app0
 0xE000, app 0x10000), so only the erase question touches the settings. Not
 yet flashed. The merged image stays on the release, for esptool, and wipes
 settings. The version shown is `git describe`; Jens is to tag v1.0.
+
+The name (27 Nov 2026, Jens: "the product's name is Sketchbox"): the hotspot and
+the device's web page say "Sketchbox", no longer "Sketchbox-M5" (`kDeviceName`),
+and the screens page is "Sketchbox screens". The repository keeps its name.

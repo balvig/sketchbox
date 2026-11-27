@@ -12,7 +12,7 @@ namespace config {
 // files.content.write permission. Empty: nothing is uploaded.
 // The device's name: the heading of its web page and the name of the hotspot
 // it opens for Wi-Fi setup.
-constexpr char kDeviceName[] = "Sketchbox-M5";
+constexpr char kDeviceName[] = "Sketchbox";
 
 constexpr char kDropboxAppKey[] = "itcb22kycicimai";
 

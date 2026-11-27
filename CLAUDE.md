@@ -234,7 +234,7 @@ whole interface and its README says what a host firmware must provide.
 - The network's name and password are entered on the device's own web page
   and kept in NVS; there is no secrets file. It joins at start-up.
 - With no network, or to change it: picking WI-FI on SETUP while offline
-  opens an open hotspot, "Sketchbox-M5", with the page at 192.168.4.1.
+  opens an open hotspot, "Sketchbox", with the page at 192.168.4.1.
   Saving hands the details to the network task, which joins the new network
   without a restart. Backing out closes the hotspot. The hotspot never opens
   by itself. A wrong password is not noticed: the row stays on RECONNECTING

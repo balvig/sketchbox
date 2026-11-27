@@ -127,7 +127,7 @@ void keepWifi() {
 void unlink() { sim::linked = false; }
 bool online() { return sim::wifi == sim::kOnline; }
 bool setupMode() { return sim::wifi == sim::kHotspot; }
-const char* networkName() { return sim::wifi == sim::kHotspot ? "Sketchbox-M5" : "HomeNetwork"; }
+const char* networkName() { return sim::wifi == sim::kHotspot ? "Sketchbox" : "HomeNetwork"; }
 int signal() { return online() ? -52 : 0; }
 bool linked() { return sim::linked; }
 int percent() { return sim::percent; }
