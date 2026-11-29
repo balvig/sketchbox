@@ -46,18 +46,6 @@ bool join(uint32_t waitMs) {
   return joined;
 }
 
-String escaped(const String& text) {
-  String out;
-  for (char c : text) {
-    if (c == '&') out += "&amp;";
-    else if (c == '<') out += "&lt;";
-    else if (c == '\'') out += "&#39;";
-    else if (c == '"') out += "&quot;";
-    else out += c;
-  }
-  return out;
-}
-
 void openHotspot() {
   // Look around first: the list helps the user pick, and scanning while the
   // hotspot is up would cut its clients off.
@@ -80,6 +68,18 @@ void openHotspot() {
 }
 
 }  // namespace
+
+String escaped(const String& text) {
+  String out;
+  for (char c : text) {
+    if (c == '&') out += "&amp;";
+    else if (c == '<') out += "&lt;";
+    else if (c == '\'') out += "&#39;";
+    else if (c == '"') out += "&quot;";
+    else out += c;
+  }
+  return out;
+}
 
 void setName(const char* given) { deviceName = given; }
 

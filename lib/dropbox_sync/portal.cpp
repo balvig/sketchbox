@@ -45,7 +45,7 @@ String head(const char* title) {
 String wifiForm() {
   String form = F("<form method=post action=/wifi><label for=n>Network name</label>"
                   "<input id=n name=name list=seen autocapitalize=off autocorrect=off required value='");
-  form += net::setupMode() ? String() : net::storedName();
+  form += net::setupMode() ? String() : net::escaped(net::storedName());
   form += F("'><datalist id=seen>");
   form += net::seenNetworks();
   form += F("</datalist><label for=p>Password</label><input id=p name=password type=password>"

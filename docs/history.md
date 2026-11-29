@@ -1699,3 +1699,14 @@ Repositories swapped (30 Nov 2026): on GitHub, the Pi version is now
 links and CLAUDE.md's `../sketchbox-pi` follow; the folders on disk are
 renamed by hand. The old Pi address no longer redirects, since this
 repository took the name.
+
+A security read of the network code (30 Nov 2026). One fix: the stored
+network's name went into the web page's Wi-Fi form unescaped, so a name
+with a `'` could break the page or run script in it; it now goes through
+`net::escaped`, as the list of networks seen already did. Left as they
+are, for now: the page has no password, so anyone on the same network can
+link the device to their own Dropbox while it is unlinked, or unlink it
+or change its network while the page is up; the hotspot is open and the
+page plain HTTP, so the Wi-Fi password can be overheard while it is
+typed; the password and the Dropbox token are in NVS unencrypted,
+readable over USB.

@@ -39,8 +39,11 @@ String address();
 // The networks seen just before the hotspot opened, as <option> tags.
 const String& seenNetworks();
 
-// The stored network's name, empty if none.
+// The stored network's name, empty if none. Not escaped: see escaped().
 String storedName();
+
+// `text` made safe to put in a web page, in text or a quoted attribute.
+String escaped(const String& text);
 
 // Main loop: stores a network's name and password. The network task then
 // leaves the hotspot, or the network it is on, and joins that one.
