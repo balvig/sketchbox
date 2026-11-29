@@ -15,3 +15,7 @@ pio run -e sim              # screen simulator
 ```
 
 Wi-Fi and Dropbox are set up from the device: SETUP → WI-FI.
+
+## License
+
+MIT
