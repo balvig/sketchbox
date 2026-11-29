@@ -1,6 +1,6 @@
 # Sketchbox on an M5Stack
 
-A port of Sketchbox (`../sketchbox`, Raspberry Pi) to an M5Stack core with
+A port of Sketchbox (`../sketchbox-pi`, Raspberry Pi) to an M5Stack core with
 Module Audio: hear a signal on the line input, record it, upload it to Dropbox.
 The screen and three buttons replace the Pi version's panel, wiring and case.
 `../m5drums` uses the same module and toolchain and is the reference for both.

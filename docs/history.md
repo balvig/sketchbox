@@ -1693,3 +1693,9 @@ The installer in four pieces, flashed to the Fire from localhost (27 Nov
 the Wi-Fi and Dropbox settings kept. That flash also carried the start-up
 changes (silent until settled, the dark-start restart) and the hotspot's
 new name; nothing has been reported on those yet.
+
+Repositories swapped (30 Nov 2026): on GitHub, the Pi version is now
+`balvig/sketchbox-pi` and this one `balvig/sketchbox`. The product page's
+links and CLAUDE.md's `../sketchbox-pi` follow; the folders on disk are
+renamed by hand. The old Pi address no longer redirects, since this
+repository took the name.
