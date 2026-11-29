@@ -494,20 +494,44 @@ bool holdsAudio(const char* path) {
   return audio;
 }
 
+// The highest recording number in one folder of the card, 0 if none.
+int highestIn(const char* folderPath) {
+  int highest = 0;
+  File folder = SD.open(folderPath);
+  if (!folder) return 0;
+  for (File file = folder.openNextFile(); file; file = folder.openNextFile()) {
+    const char* name = file.name();
+    if (const char* slash = strrchr(name, '/')) name = slash + 1;
+    int number = file.isDirectory() ? 0 : take_name::number(name);
+    if (number > highest) highest = number;
+    file.close();
+  }
+  folder.close();
+  return highest;
+}
+
 // Take numbers come from a counter kept in the device's own memory, so a
 // number is not used twice even though sent takes leave the card's top
-// folder. The first time, it starts after the takes already on the card.
+// folder. The first time (or after the memory was wiped), it starts after
+// the highest number on the card, uploaded ones included.
 void loadNextIndex() {
   static bool loaded = false;
   if (loaded) return;
   loaded = true;
   nextIndex = settings.getInt("next", 0);
   if (nextIndex >= 1) return;
-  char path[20];
-  for (nextIndex = 1; nextIndex <= 999; ++nextIndex) {
-    takePath(path, sizeof(path), nextIndex);
-    if (!SD.exists(path)) break;
-  }
+  nextIndex = max(highestIn("/"), highestIn("/sent")) + 1;
+  Serial.printf("next: counter empty, starting at %d from the card\n", nextIndex);
+}
+
+// Whether a recording of this number is on the card already: one with audio
+// in the top folder, or an uploaded one in /sent (which moving another of
+// the same name there would delete).
+bool numberTaken(int index) {
+  char path[20], sent[26];
+  takePath(path, sizeof(path), index);
+  snprintf(sent, sizeof(sent), "/sent%s", path);
+  return (SD.exists(path) && holdsAudio(path)) || SD.exists(sent);
 }
 
 // Opens the file for the next take and starts listening. The file is opened
@@ -517,13 +541,12 @@ void startListening() {
     return;  // the lamp on TAPE says NO CARD: no notice as well
   }
   loadNextIndex();
-  // Never write over a take that is already there (another card, say). A file
-  // with no audio in it, left by switching off while listening, is reused.
+  // Never write over a take that is already there (another card, say), nor
+  // reuse the name of one already uploaded. A file with no audio in it, left
+  // by switching off while listening, is reused.
+  while (numberTaken(nextIndex)) ++nextIndex;
   char path[20];
-  for (;; ++nextIndex) {
-    takePath(path, sizeof(path), nextIndex);
-    if (!SD.exists(path) || !holdsAudio(path)) break;
-  }
+  takePath(path, sizeof(path), nextIndex);
   take = SD.open(path, FILE_WRITE);
   uint8_t header[kHeaderSize] = {};  // filled in when the take ends
   if (!take || take.write(header, kHeaderSize) != kHeaderSize) {

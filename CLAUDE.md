@@ -182,7 +182,10 @@ Settings are in `include/config.h`. What the device remembers is in NVS:
   thrown away afterwards if too short. Both keep the same takes. The rules
   are `lib/take_rules/take_rules.h`.
 - Files are `sketchNNN.wav` in the card's top folder, numbered from a
-  counter in NVS so numbers are not reused. Files named `takeNNN.wav` (the
+  counter in NVS so numbers are not reused (deleting files does not lower
+  it). With the counter empty (a fresh device, NVS wiped), it starts after
+  the highest number on the card, `/sent` included. A number is skipped if
+  the top folder has that recording with audio in it, or `/sent` has it. Files named `takeNNN.wav` (the
   name before 18 Nov) are not recognised any more.
 - While recording, the file is flushed every 2 s. At start-up, and whenever
   a card is mounted, a recording without its header gets one, so a take cut

@@ -1710,3 +1710,13 @@ or change its network while the page is up; the hotspot is open and the
 page plain HTTP, so the Wi-Fi password can be overheard while it is
 typed; the password and the Dropbox token are in NVS unencrypted,
 readable over USB.
+
+Numbering after the counter is wiped (30 Nov 2026). With NVS empty (the
+whole image flashed, the installer's erase, a card moved to another
+device), numbering started at the first number free in the card's top
+folder, without looking in `/sent`. Uploaded recordings' numbers then came
+round again, and moving the new one to `/sent` deleted the old one of the
+same name there (Dropbox kept both, by autorename). Now an empty counter
+starts after the highest number in the top folder and `/sent` together,
+and a number whose recording is in `/sent` is skipped before recording.
+Builds for both; not run on a device.
