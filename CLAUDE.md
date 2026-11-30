@@ -135,8 +135,9 @@ has why, and the install notes).
   (27 Nov). Chrome's port list shows only WCH and Silicon Labs chips. `.github/workflows/site.yml`
   puts it on GitHub Pages when a `v*` tag is pushed, and makes a GitHub
   release with the whole image, the app alone (for updates over the air)
-  and SHA256SUMS, under the same names every time; Pages is not set up
-  and the repository is private (27 Nov 2026). Fire only.
+  and SHA256SUMS, under the same names every time; Pages is set to
+  GitHub Actions and the repository is public, MIT licensed (30 Nov
+  2026); no tag has been pushed yet. Fire only.
 
 Test builds, with `PLATFORMIO_BUILD_FLAGS=`:
 - `-DLEVELS`: prints each channel's peak once a second.

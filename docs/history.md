@@ -1720,3 +1720,11 @@ same name there (Dropbox kept both, by autorename). Now an empty counter
 starts after the highest number in the top folder and `/sent` together,
 and a number whose recording is in `/sent` is skipped before recording.
 Builds for both; not run on a device.
+
+The repository made public (30 Nov 2026), with an MIT license. Checked
+first: no secret has ever been committed (the Pi-era `secrets.h` was never
+tracked). Known and accepted: the Dropbox app key is now public, so anyone
+building the firmware as it is links through the Pi version's Dropbox app
+(their recordings go to their own Dropbox); the setup page's weaknesses
+(see the security read above) are now easy to find.
+Pages set to GitHub Actions the same day; no tag pushed yet, so the workflow has still never run.
