@@ -1135,8 +1135,9 @@ document.querySelectorAll('img[data-shot]').forEach(function (img) { img.src = S
       screenTex.needsUpdate = true;
     }
 
-    // Dragging turns it; a click that did not move presses a button.
-    let yaw = 0.45, pitch = 0.28, drag = null, moved = 0;
+    // Pressing on one of its buttons presses it, and does not turn the box;
+    // dragging anywhere else turns it.
+    let yaw = 0.45, pitch = 0.28, drag = null;
     const ray = new THREE.Raycaster(), ndc = new THREE.Vector2();
     function pick(e) {
       const r = canvas.getBoundingClientRect();
@@ -1149,21 +1150,18 @@ document.querySelectorAll('img[data-shot]').forEach(function (img) { img.src = S
       return o ? o.userData.btn : -1;
     }
     canvas.addEventListener('pointerdown', function (e) {
+      const b = pick(e);
+      if (b >= 0) { press(b); return; }
       drag = { x: e.clientX, y: e.clientY, yaw: yaw, pitch: pitch };
-      moved = 0;
       canvas.setPointerCapture(e.pointerId);
     });
     canvas.addEventListener('pointermove', function (e) {
       if (!drag) { canvas.style.cursor = pick(e) >= 0 ? 'pointer' : ''; return; }
       const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
-      moved = Math.max(moved, Math.abs(dx), Math.abs(dy));
       yaw = clamp(drag.yaw + dx * 0.008, -1.0, 1.15);
       pitch = clamp(drag.pitch + dy * 0.006, -0.12, 0.75);
     });
-    canvas.addEventListener('pointerup', function (e) {
-      if (drag && moved < 6) { const b = pick(e); if (b >= 0) press(b); }
-      drag = null;
-    });
+    canvas.addEventListener('pointerup', function () { drag = null; });
     canvas.addEventListener('pointercancel', function () { drag = null; });
     canvas.addEventListener('keydown', function (e) {
       const k = { ArrowLeft: 0, ' ': 1, Enter: 1, ArrowRight: 2 }[e.key];

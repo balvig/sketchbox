@@ -1728,3 +1728,16 @@ building the firmware as it is links through the Pi version's Dropbox app
 (their recordings go to their own Dropbox); the setup page's weaknesses
 (see the security read above) are now easy to find.
 Pages set to GitHub Actions the same day; no tag pushed yet, so the workflow has still never run.
+
+v1.0, the workflow's first run (30 Nov 2026). The build and release went
+through; the deploy was refused ("Tag "v1.0" is not allowed to deploy to
+github-pages due to environment protection rules"): the environment GitHub
+made allowed only main. A rule for tags `v*` was added with `gh api` and the
+deploy job run again. The page, `firmware/manifest.json` and the release's
+three files are all there. Nobody has flashed from the published page yet.
+
+The product page's 3D model (30 Nov 2026): pressing one of its buttons
+turned the box a little, since every press started a drag and a button
+was only pressed on release if the pointer had moved under 6 pixels. Now
+a press that lands on a button presses it at once and starts no drag;
+only a press elsewhere on the model turns it.
