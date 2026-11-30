@@ -418,7 +418,7 @@ in `kScenes`, from a fresh start, into `sim/shots/*.png`, with
 | `lib/recorder` | The plain-arithmetic parts, all tested: buffers, WAV header, notices, FILES rows, names, card watching, playback conversion, lamp fade, threshold and volume steps, the speaker's pacing |
 | `test/` | The tests for the two above, and for `upload_session.h` |
 | `sim/` | The simulator and its pictures |
-| `docs/history.md` | The diary, up to 30 Nov 2026 |
+| `docs/history.md` | Why things are as they are, to 30 Nov 2026 |
 
 Anything else worth testing has to be pulled out of the Arduino code into
 `lib/` first. Not tested, by choice: drawing, the meter, Dropbox, the take
