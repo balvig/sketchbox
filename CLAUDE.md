@@ -5,16 +5,17 @@ Module Audio: hear a signal on the line input, record it, upload it to Dropbox.
 The screen and three buttons replace the Pi version's panel, wiring and case.
 `../m5drums` uses the same module and toolchain and is the reference for both.
 
-This file says how things are now (rewritten 20 Nov 2026). The story of how
-they got that way is `docs/history.md`: the why behind decisions, the
-measurements behind figures, everything tried and dropped.
-Read it before reopening a question that looks settled here. To keep it this
-way: when something changes, change the section here that describes it, and
-put the story at the end of the history file.
+This file says how things are now (rewritten 20 Nov 2026). The why behind
+decisions, the measurements behind figures and what was tried and dropped
+are in the commit log, and up to 30 Nov 2026 in `docs/history.md`, which is
+no longer added to. Read them before reopening a question that looks
+settled here. When something changes, change the section here that
+describes it, and commit with a message that carries the why.
 
 ## Working on this project
 
-- Do not commit; commits are made by hand.
+- Commit each finished change, with a message that says why. Do not push
+  unless asked.
 - The screens are the user's design, picked from mock-ups or pictures,
   often after several rounds; do not settle a look or a wording on their
   behalf. Where something here is marked "my choice", it has not been
@@ -135,9 +136,10 @@ has why, and the install notes).
   (27 Nov). Chrome's port list shows only WCH and Silicon Labs chips. `.github/workflows/site.yml`
   puts it on GitHub Pages when a `v*` tag is pushed, and makes a GitHub
   release with the whole image, the app alone (for updates over the air)
-  and SHA256SUMS, under the same names every time; Pages is set to
-  GitHub Actions and the repository is public, MIT licensed (30 Nov
-  2026); no tag has been pushed yet. Fire only.
+  and SHA256SUMS, under the same names every time; the page is at
+  https://balvig.github.io/sketchbox/ and the repository is public, MIT
+  licensed (30 Nov 2026). The `github-pages` environment allows tags `v*`
+  to deploy (without that rule, a tag's deploy is refused). Fire only.
 
 Test builds, with `PLATFORMIO_BUILD_FLAGS=`:
 - `-DLEVELS`: prints each channel's peak once a second.
@@ -416,7 +418,7 @@ in `kScenes`, from a fresh start, into `sim/shots/*.png`, with
 | `lib/recorder` | The plain-arithmetic parts, all tested: buffers, WAV header, notices, FILES rows, names, card watching, playback conversion, lamp fade, threshold and volume steps, the speaker's pacing |
 | `test/` | The tests for the two above, and for `upload_session.h` |
 | `sim/` | The simulator and its pictures |
-| `docs/history.md` | The diary |
+| `docs/history.md` | The diary, up to 30 Nov 2026 |
 
 Anything else worth testing has to be pulled out of the Arduino code into
 `lib/` first. Not tested, by choice: drawing, the meter, Dropbox, the take
@@ -520,7 +522,8 @@ restart ever steps in and brings the screen back.
 The web installer (27 Nov): flashed the Fire from localhost in four
 pieces, settings kept. Not known: how it behaves on
 https from GitHub Pages; whether the erase question's yes wipes NVS as
-it should. The workflow has never run.
+it should. The workflow ran for v1.0 (30 Nov 2026) and published the
+page, manifest and release; flashing from that page not yet tried.
 
 On the Basic: nothing of 20 Nov has been flashed (48 kHz, the lamp, the
 volume, the clear-out, FILES). Its card may still hold `takeNNN.wav` files,
