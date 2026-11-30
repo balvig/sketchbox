@@ -89,7 +89,9 @@ p { margin: 0; }
   letter-spacing: .06em;
   transform: rotate(-2deg);
 }
-/* A round "v 1.0" sticker slapped on the empty right of the masthead. */
+/* A round "v 1.0" sticker slapped on the empty right of the masthead.
+   tools/make_site.sh writes the latest release's version into it, and adds
+   .long when it has a third number, which would not fit at full size. */
 .sticker {
   position: absolute;
   right: 7%;
@@ -108,6 +110,7 @@ p { margin: 0; }
   color: var(--ink);
   white-space: nowrap;
 }
+.sticker.long { font-size: clamp(.85rem, 1.7vw, 1.35rem); }
 @media (max-width: 820px) {
   .sticker { top: 12px; right: 12px; transform: rotate(12deg); }
 }

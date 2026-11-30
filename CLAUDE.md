@@ -128,7 +128,7 @@ has why, and the install notes).
 - To try an upload speed, call esptool.py with `--baud`;
   `PLATFORMIO_UPLOAD_SPEED` does not override platformio.ini.
 - The web installer: `tools/make_site.sh` builds `_site/` (the product page
-  from `mockups/` as index.html, and the Fire's firmware merged into one
+  from `mockups/` as index.html, its sticker showing the latest `v*` tag, and the Fire's firmware merged into one
   image with a manifest for ESP Web Tools). `python3 -m http.server -d
   _site` and Chrome on localhost to try it (not the page opened as a
   file). The installer writes the four pieces at their offsets, not the

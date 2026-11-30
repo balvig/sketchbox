@@ -11,11 +11,13 @@
 #
 # then http://localhost:8000 in Chrome or Edge (Web Serial needs https or
 # localhost). The version shown by the installer is the first argument, or
-# the commit.
+# the commit. The sticker on the page shows the first argument, or the
+# latest v* tag.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
 version="${1:-$(git describe --tags --always --dirty)}"
+release="${1:-$(git describe --tags --abbrev=0 --match 'v*' 2>/dev/null || true)}"
 build=.pio/build/fire
 out=_site
 
@@ -27,6 +29,16 @@ boot_app0="$pkgs/framework-arduinoespressif32/tools/partitions/boot_app0.bin"
 rm -rf "$out"
 mkdir -p "$out/firmware"
 cp mockups/product-page.html "$out/index.html"
+
+# The sticker: "v 1.0" in the mock-up, the release's version here ("v1.0.1"
+# becomes "v 1.0.1", smaller, since three numbers do not fit at full size).
+if [[ "$release" =~ ^v[0-9]+(\.[0-9]+)*$ ]]; then
+  label="v ${release#v}"
+  class="sticker"
+  [[ "$release" =~ ^v[0-9]+\.[0-9]+\.[0-9]+ ]] && class="sticker long"
+  sed -i.bak "s|<div class=\"sticker\" aria-hidden=\"true\">[^<]*</div>|<div class=\"$class\" aria-hidden=\"true\">$label</div>|" "$out/index.html"
+  rm "$out/index.html.bak"
+fi
 
 # The offsets and flash settings PlatformIO uses for the Fire (board
 # m5stack-fire: dio, 40 MHz, 16 MB; partitions default_16MB.csv).
