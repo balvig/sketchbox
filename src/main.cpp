@@ -446,12 +446,15 @@ void repairTakes() {
   }
 }
 
+void loadNextIndex();
+
 bool mountCard() {
   // The card shares the display's SPI bus; M5Unified knows the chip-select pin.
   cardReady = SD.begin(M5.getPin(m5::pin_name_t::sd_spi_cs), SPI, 25000000);
   cardMounted = cardReady;
   if (cardReady) cardUnreadable = false;
   if (cardReady) repairTakes();
+  if (cardReady) loadNextIndex();
   return cardReady;
 }
 
@@ -513,16 +516,22 @@ int highestIn(const char* folderPath) {
 
 // Take numbers come from a counter kept in the device's own memory, so a
 // number is not used twice even though sent takes leave the card's top
-// folder. The first time (or after the memory was wiped), it starts after
-// the highest number on the card, uploaded ones included.
+// folder. Whenever a card is mounted, the counter is raised past the highest
+// number on it, uploaded ones included, so a card from another device (or
+// one used before the memory was wiped) carries on after its own recordings
+// instead of filling gaps below them (4 Dec 2026: a card with sketch040 got
+// sketch011 next, and FILES, newest number first, put it at the bottom).
 void loadNextIndex() {
   static bool loaded = false;
-  if (loaded) return;
-  loaded = true;
-  nextIndex = settings.getInt("next", 0);
-  if (nextIndex >= 1) return;
-  nextIndex = max(highestIn("/"), highestIn("/sent")) + 1;
-  Serial.printf("next: counter empty, starting at %d from the card\n", nextIndex);
+  if (!loaded) {
+    loaded = true;
+    nextIndex = max(settings.getInt("next", 1), 1);
+  }
+  int onCard = max(highestIn("/"), highestIn("/sent")) + 1;
+  if (onCard > nextIndex) {
+    Serial.printf("next: counter at %d, card has up to %d: going on from %d\n", nextIndex, onCard - 1, onCard);
+    nextIndex = onCard;
+  }
 }
 
 // Whether a recording of this number is on the card already: one with audio
@@ -541,7 +550,6 @@ void startListening() {
   if (!cardReady && !mountCard()) {
     return;  // the lamp on TAPE says NO CARD: no notice as well
   }
-  loadNextIndex();
   // Never write over a take that is already there (another card, say), nor
   // reuse the name of one already uploaded. A file with no audio in it, left
   // by switching off while listening, is reused.
@@ -712,7 +720,6 @@ void watchCard() {
         break;
       }
       Serial.println("card: put in");
-      loadNextIndex();
       takelist::refresh();
       dropsync::lookNow();
       if (armed && phase.load() == kDisarmed) startListening();
@@ -1409,7 +1416,7 @@ void setup() {
       digitalWrite(25, LOW);
     }
   }
-  if (mountCard()) loadNextIndex();
+  mountCard();
   // The dark start (measured 22 Nov 2026, branch `dark-starts`): sometimes,
   // when power arrives, M5.begin does not find the display (the panel gives
   // no signature and the library does not ask again), and the firmware runs

@@ -187,8 +187,10 @@ Settings are in `include/config.h`. What the device remembers is in NVS:
   are `lib/take_rules/take_rules.h`.
 - Files are `sketchNNN.wav` in the card's top folder, numbered from a
   counter in NVS so numbers are not reused (deleting files does not lower
-  it). With the counter empty (a fresh device, NVS wiped), it starts after
-  the highest number on the card, `/sent` included. A number is skipped if
+  it). Whenever a card is mounted, the counter is raised past the highest
+  number on the card, `/sent` included (4 Dec 2026; before, only when the
+  counter was empty, so a card with sketch040 got sketch011 next). FILES
+  sorts by number, as there is no clock to date files by. A number is skipped if
   the top folder has that recording with audio in it, or `/sent` has it. Files named `takeNNN.wav` (the
   name before 18 Nov) are not recognised any more.
 - While recording, the file is flushed every 2 s. At start-up, and whenever
