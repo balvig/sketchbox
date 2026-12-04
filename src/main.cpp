@@ -503,12 +503,15 @@ int highestIn(const char* folderPath) {
   int highest = 0;
   File folder = SD.open(folderPath);
   if (!folder) return 0;
-  for (File file = folder.openNextFile(); file; file = folder.openNextFile()) {
-    const char* name = file.name();
+  // Names only, from the folder's listing: opening each file, as
+  // openNextFile does, would make a full /sent slow to look through, and
+  // this runs at every mount.
+  bool isFolder = false;
+  for (String path = folder.getNextFileName(&isFolder); path.length(); path = folder.getNextFileName(&isFolder)) {
+    const char* name = path.c_str();
     if (const char* slash = strrchr(name, '/')) name = slash + 1;
-    int number = file.isDirectory() ? 0 : take_name::number(name);
+    int number = isFolder ? 0 : take_name::number(name);
     if (number > highest) highest = number;
-    file.close();
   }
   folder.close();
   return highest;
@@ -527,7 +530,9 @@ void loadNextIndex() {
     loaded = true;
     nextIndex = max(settings.getInt("next", 1), 1);
   }
+  uint32_t began = millis();
   int onCard = max(highestIn("/"), highestIn("/sent")) + 1;
+  Serial.printf("next: card looked through in %u ms\n", (unsigned)(millis() - began));
   if (onCard > nextIndex) {
     Serial.printf("next: counter at %d, card has up to %d: going on from %d\n", nextIndex, onCard - 1, onCard);
     nextIndex = onCard;
