@@ -4,7 +4,8 @@
 // rate and bits set in config.h (48 kHz, 24 bits): stereo and 24 bits on a
 // core with PSRAM (the Fire), mono and 16 bits without (the Basic).
 //
-// It starts armed. Disarming ends a take in progress.
+// It starts disarmed: the levels can be checked first, and the middle button
+// arms it. Disarming ends a take in progress.
 // Finished takes are sent to Dropbox one by one, oldest first, and then moved
 // to /sent on the card. A failed upload is tried again after 30 s.
 // The screens and what the buttons do are in ui.cpp.
@@ -191,7 +192,7 @@ void startPlaying(ui::Chosen chosen);
 File take;
 char takeName[16] = "";
 int nextIndex = 1;   // number of the take that is open or will be opened next
-bool armed = true;   // what the arm button asks for
+bool armed = false;  // what the arm button asks for; off at start-up
 uint32_t takeBytes = 0;
 uint32_t takeStartedMs = 0;
 uint32_t slowestWriteMs = 0;

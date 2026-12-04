@@ -165,7 +165,8 @@ Settings are in `include/config.h`. What the device remembers is in NVS:
 - With PSRAM (the Fire): 48 kHz, 24 bits, stereo, 288 KB a second. Without
   (the Basic): 48 kHz, 16 bits, mono, the jack's right channel. Levels, the
   meter and the threshold are on the 16-bit scale either way.
-- It starts armed. At start-up it waits until the input has stayed below
+- It starts disarmed (4 Dec 2026: levels are checked first); the middle
+  button on TAPE arms it. At start-up it waits until the input has stayed below
   `kSettledLevel` (-54 dB at 0 dB gain) for 0.5 s, 3 s at most, so the
   codec's switch-on thump and its fading noise start nothing and are not
   monitored: headphones and speaker are silent until then. The remembered
