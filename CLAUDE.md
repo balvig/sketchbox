@@ -448,8 +448,16 @@ list.
   for files under 150 MB, about 9 minutes at 288 KB a second. That is why
   recordings go as upload sessions since 24 Nov 2026. One request may
   carry at most 150 MiB, and a session is valid for 7 days.
-- An estimate, not measured: with around a thousand files in `/sent`,
-  moving one more there could take long enough to drop audio on the Basic.
+- A folder of a thousand files on the Fire's card (8 Dec 2026, a test
+  folder of empty files): creating them took 349 s, about 0.35 s each on
+  average and more as the folder fills; removing them 166 s. Reading the
+  folder's names only (`getNextFileName`) took 235 ms; opening each file
+  as well (`openNextFile`) 120 s, about 0.12 s a file. So with a thousand
+  files in `/sent`, moving one more there likely takes the best part of a
+  second (fine for the Fire's 7 s buffer, too long for the Basic's
+  170 ms), and FILES, which opens each file for its length, would take
+  about two minutes to fill, 0.12 s per loop pass. Not tried with a
+  thousand real recordings in `/sent`.
 
 ## Not yet tried or confirmed
 
